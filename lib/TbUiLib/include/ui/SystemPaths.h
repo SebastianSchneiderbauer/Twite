@@ -43,7 +43,7 @@ std::optional<std::filesystem::path> appImageFile();
 
 /**
  * Returns the directory where configs should be written
- * e.g. `C:\\Users\\<user>\\AppData\\Roaming\\TrenchBroom`
+ * e.g. `C:\\Users\\<user>\\AppData\\Roaming\\Twite`
  */
 std::filesystem::path userDataDirectory();
 

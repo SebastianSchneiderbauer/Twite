@@ -85,8 +85,7 @@ std::filesystem::path userDataDirectory()
   }
 
 #if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-  // Compatibility with wxWidgets
-  return pathFromQString(QDir::homePath()) / ".TrenchBroom";
+  return pathFromQString(QDir::homePath()) / ".twite";
 #else
   return pathFromQString(
     QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
@@ -111,7 +110,7 @@ std::filesystem::path tempDirectory()
 
 std::filesystem::path logFilePath()
 {
-  return userDataDirectory() / "TrenchBroom.log";
+  return userDataDirectory() / "Twite.log";
 }
 
 std::filesystem::path preferenceFilePath()
