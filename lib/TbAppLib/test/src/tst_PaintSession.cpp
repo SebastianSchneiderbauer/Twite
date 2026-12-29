@@ -33,6 +33,7 @@
 #include "mdl/TestUtils.h"
 #include "paint/PaintDocument.h"
 #include "ui/MapDocument.h"
+#include "ui/OpenRaster.h"
 #include "ui/PaintSession.h"
 
 #include "kd/result.h"
@@ -43,6 +44,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace tb::ui
 {
@@ -443,6 +445,140 @@ TEST_CASE("PaintSession")
     CHECK(documentPixel(*paintDocument, 5, 2) == RgbaB{128, 128, 128, 255});
     CHECK(!session.isModified("base/blank"));
     CHECK(!paintDocument->canUndo());
+  }
+
+  SECTION("layers")
+  {
+    const auto makeLayers = [](const RgbaB& bottomColor) {
+      auto bottom = paint::PaintImage{8, 4};
+      bottom.fillRect(bottom.bounds(), bottomColor);
+      auto layers = std::vector<paint::PaintLayer>{};
+      layers.emplace_back("Bottom", std::move(bottom));
+      layers.emplace_back("Top", paint::PaintImage{8, 4});
+      return encodeOpenRaster(paint::PaintDocument{std::move(layers)}) | kdl::value();
+    };
+    const auto addLayer = [](paint::PaintDocument& paintDocument) {
+      return paintDocument.addLayer(1, "Dirt");
+    };
+    const auto paintTop = [](paint::PaintDocument& paintDocument) {
+      paintDocument.beginStroke(paintDocument.layers().size() - 1);
+      const auto rect =
+        paintDocument.draw([](auto& image) { return image.setPixel(2, 1, Red); });
+      paintDocument.endStroke();
+      return rect;
+    };
+    const auto layerFile = std::filesystem::path{"textures_src/wall.ora"};
+    processResources();
+
+    SECTION("a texture without layers has no layer file")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", paintTop);
+      REQUIRE(session.save("wall").is_success());
+      CHECK(!env.directoryExists("textures_src"));
+    }
+
+    SECTION("are saved and opened again")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", addLayer);
+      session.edit("wall", paintTop);
+      REQUIRE(session.save("wall").is_success());
+      CHECK(!session.isModified("wall"));
+      CHECK(!session.fileWasChanged("wall"));
+      CHECK(env.fileExists(layerFile));
+
+      auto otherSession = PaintSession{*document};
+      const auto* otherDocument = otherSession.open("wall") | kdl::value();
+      REQUIRE(otherDocument->layers().size() == 2);
+      CHECK(otherDocument->layers()[1].name() == "Dirt");
+      CHECK(otherDocument->layers()[0].image().pixel(2, 1) == Blue);
+      CHECK(otherDocument->layers()[1].image().pixel(2, 1) == Red);
+
+      // merging everything into one layer must not leave the old layers behind
+      session.edit("wall", undo);
+      session.edit("wall", undo);
+      REQUIRE(session.save("wall").is_success());
+      const auto saved = decodeOpenRaster(env.loadFile(layerFile)) | kdl::value();
+      CHECK(saved.layers().size() == 1);
+    }
+
+    SECTION("a failed save changes nothing in the texture")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", addLayer);
+      env.createFile("textures_src", "not a folder");
+      CHECK(session.save("wall").is_error());
+      CHECK(session.isModified("wall"));
+      CHECK(env.loadFile("textures/wall.tga") == makeTga(8, 4, Blue));
+    }
+
+    SECTION("that don't look like the texture are left alone")
+    {
+      env.createDirectory("textures_src");
+      const auto contents = GENERATE_COPY(makeLayers(Green), std::string{"broken"});
+      env.createFile(layerFile, contents);
+
+      const auto* paintDocument = session.open("wall") | kdl::value();
+      CHECK(paintDocument->layers().size() == 1);
+      CHECK(documentPixel(*paintDocument, 0, 0) == Blue);
+
+      session.edit("wall", paintTop);
+      CHECK(!session.fileWasChanged("wall"));
+      REQUIRE(session.save("wall").is_success());
+      CHECK(env.loadFile(layerFile) == contents);
+
+      // now the file has to be replaced
+      session.edit("wall", addLayer);
+      CHECK(session.fileWasChanged("wall"));
+      REQUIRE(session.save("wall").is_success());
+      CHECK(!session.fileWasChanged("wall"));
+      CHECK(env.loadFile("textures_src/wall.ora.bak") == contents);
+    }
+
+    SECTION("changed by another program")
+    {
+      env.createDirectory("textures_src");
+      env.createFile(layerFile, makeLayers(Blue));
+      REQUIRE((session.open("wall") | kdl::value())->layers().size() == 2);
+
+      SECTION("before saving")
+      {
+        session.edit("wall", paintTop);
+        CHECK(!session.fileWasChanged("wall"));
+        env.createFile(layerFile, "changed");
+        CHECK(session.fileWasChanged("wall"));
+      }
+
+      SECTION("together with the texture")
+      {
+        env.createFile(layerFile, makeLayers(Green));
+        env.createFile("textures/wall.tga", makeTga(8, 4, Green));
+        mdl::reloadAssets(document->map());
+        processResources();
+        CHECK(session.document("wall")->layers().size() == 2);
+        CHECK(documentPixel(*session.document("wall"), 0, 0) == Green);
+        CHECK(!session.fileWasChanged("wall"));
+      }
+    }
+
+    SECTION("move to a fork")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", addLayer);
+      session.edit("wall", paintTop);
+      REQUIRE(session.fork("wall", "base/copy").is_success());
+      processResources();
+
+      CHECK(session.document("wall")->layers().size() == 1);
+      CHECK(!env.fileExists(layerFile));
+      CHECK(env.fileExists("textures_src/base/copy.ora"));
+      CHECK(session.document("base/copy")->layers().size() == 2);
+      CHECK(!session.fileWasChanged("base/copy"));
+
+      auto otherSession = PaintSession{*document};
+      CHECK((otherSession.open("base/copy") | kdl::value())->layers().size() == 2);
+    }
   }
 
   SECTION("save")

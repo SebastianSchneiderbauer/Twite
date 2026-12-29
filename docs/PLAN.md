@@ -224,7 +224,11 @@ The files come first, without any user interface, because a mistake here could d
 - [x] **Write safely.** `saveTexture` writes a complete new file before it replaces the old one, respects write protection, and keeps the original once as `<name>.png.bak`.
 - [x] **Save (Modify).** Save the texture while the editor pane has the focus. Undo must still work afterwards, the asset reload must not discard the history, and a file that was changed on disk in the meantime must not be overwritten without asking.
 - [x] **Unsaved strokes.** Ask before a window with unsaved textures closes.
-- [ ] **Layer sources.** Save and open `.ora` files in `textures_src`.
+- [x] **Layer sources.** Save and open `.ora` files in `textures_src`, a folder beside the textures folder.
+  - Only textures that are more than one plain layer get such a file, because the image holds everything else.
+  - The layers are used only if they look exactly like the texture. Otherwise the texture wins, a warning appears in the console, and saving asks before it replaces the layers.
+  - Groups are resolved into their layers. Files with blend modes or translucent groups open without layers, because saving would lose those.
+  - Strokes go to the topmost visible layer until milestone 5 adds the layer panel. Until then, layers can only come from other programs. Files from Krita and GIMP themselves are still untested.
 - [x] **Fork.** Copy the texture under a new name as a PNG, or as a TGA if the game only loads that, and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures. The copy goes to the last enabled mod, or to the game’s own folder.
   - Unsaved strokes move to the copy with their undo history, and the original returns to its file.
   - The shipped profiles for Quake, Hexen 2 and Half-Life load no image files at all, so Fork refuses there and says why. Forks from a WAD work in profiles that list `.png` or `.tga` as well. The other games need the WAD writer or one for their own format.

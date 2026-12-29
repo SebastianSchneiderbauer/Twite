@@ -16,6 +16,7 @@ target_sources(TbAppLibTest
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_HandleDragTracker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapDocument.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MoveHandleDragTracker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_OpenRaster.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintTexture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RotateTool.cpp
@@ -46,6 +47,7 @@ target_link_libraries(TbAppLibTest
     CompilerConfig
     PrecompileStdHeaders
     Catch2::Catch2WithMain
+    miniz
     TbAppLib
     TbAppTestUtilsLib
     TbBaseTestUtilsLib

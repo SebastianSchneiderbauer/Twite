@@ -15,7 +15,7 @@ Open the texture editor with *View > Toggle Texture Editor*, then select a face 
 - **Fork:** *File > Fork Texture...* copies a texture under a new name and can assign the copy to faces. This is how you change textures that cannot be saved in place, such as those in WADs or JPEG files.
 - **New:** *File > New Texture...* creates a blank texture in any size up to 4096 × 4096.
 
-**Current limits:** Twite saves PNG and TGA files only. The Quake, Hexen 2 and Half-Life profiles load their textures from WADs, so you can paint there, but not save, fork or create textures yet. Layers, importing images and writing WADs are planned.
+**Current limits:** Twite saves PNG and TGA files only. The Quake, Hexen 2 and Half-Life profiles load their textures from WADs, so you can paint there, but not save, fork or create textures yet. Textures with layers from an OpenRaster file (`textures_src/<name>.ora`) keep them, but there is no layer panel yet. That, importing images and writing WADs are planned.
 
 ## Relation to TrenchBroom
 

@@ -104,6 +104,20 @@ void enableMaterialCollection(mdl::Map& map, const std::string& materialName)
   }
 }
 
+/** The topmost visible layer, so that a stroke can be seen. */
+size_t strokeLayer(const paint::PaintDocument& document)
+{
+  const auto& layers = document.layers();
+  for (auto i = layers.size(); i > 0; --i)
+  {
+    if (layers[i - 1].visible())
+    {
+      return i - 1;
+    }
+  }
+  return layers.size() - 1;
+}
+
 paint::PaintRect drawLine(
   paint::PaintDocument& document,
   const QPoint& from,
@@ -688,7 +702,7 @@ void TextureEditor::startStroke(const QPoint& pixel)
   }
 
   const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
-    document.beginStroke(document.layers().size() - 1);
+    document.beginStroke(strokeLayer(document));
     if (m_strokeTool == PaintTool::Fill)
     {
       return document.draw([&](auto& image) {

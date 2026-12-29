@@ -27,6 +27,7 @@
 #include "paint/PaintDocument.h"
 #include "paint/PaintRect.h"
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -52,6 +53,10 @@ class MapDocument;
  * applied to the new texture. Paint documents without changes are loaded again instead,
  * unless the texture file still has the same pixels, so that saving keeps the undo
  * history.
+ *
+ * A paint document that is more than one plain layer is also saved as an OpenRaster file,
+ * see layerSourcePath. When it's opened again, its layers come from that file, unless
+ * they don't look like the texture. The texture is what the game shows, so it wins then.
  */
 class PaintSession
 {
@@ -75,6 +80,16 @@ private:
     // The state of the texture file when it was loaded or saved, if it's a file on the
     // disk
     std::optional<fs::DiskFileStamp> fileStamp;
+
+    // The state of the layer file whose layers the document has, if any
+    std::optional<fs::DiskFileStamp> layerFileStamp;
+  };
+
+  struct LoadedDocument
+  {
+    paint::PaintDocument document;
+    std::optional<fs::DiskFileStamp> fileStamp;
+    std::optional<fs::DiskFileStamp> layerFileStamp;
   };
 
   MapDocument& m_document;
@@ -124,15 +139,15 @@ public:
   Result<void> checkSavable(const std::string& materialName) const;
 
   /**
-   * Whether the texture file of the given material was changed by someone else since it
-   * was loaded or saved. Saving would discard these changes.
+   * Whether the texture file or the layer file of the given material was changed by
+   * someone else since it was loaded or saved. Saving would discard these changes.
    */
   bool fileWasChanged(const std::string& materialName) const;
 
   /**
-   * Writes the paint document of the given material to its texture file, see
-   * mdl::saveTexture. The paint document must have been opened, and there must not be an
-   * active stroke.
+   * Writes the paint document of the given material to its texture file, and to its layer
+   * file if necessary, see mdl::saveFile. The paint document must have been opened, and
+   * there must not be an active stroke.
    */
   Result<void> save(const std::string& materialName);
 
@@ -156,13 +171,26 @@ public:
   Result<void> create(const std::string& materialName, int width, int height);
 
 private:
+  std::filesystem::path layerFilePath(const std::filesystem::path& texturePath) const;
+
+  Result<void> saveFiles(
+    const std::filesystem::path& texturePath,
+    const paint::PaintDocument& document,
+    bool saveLayers) const;
   Result<void> saveNewTexture(
     const std::string& materialName, const paint::PaintDocument& document) const;
   Result<void> loadNewMaterial(const std::string& materialName);
 
-  Result<paint::PaintDocument> loadPaintDocument(const std::string& materialName) const;
+  Result<LoadedDocument> loadPaintDocument(const std::string& materialName) const;
+
+  /** Returns nothing if there is no layer file or if it doesn't match the texture. */
+  std::optional<paint::PaintDocument> loadLayers(
+    const std::string& materialName,
+    const std::filesystem::path& path,
+    const paint::PaintDocument& textureDocument) const;
 
   std::optional<fs::DiskFileStamp> fileStamp(const std::string& materialName) const;
+  std::optional<fs::DiskFileStamp> layerFileStamp(const std::string& materialName) const;
 
   void updateTexture(
     const std::string& materialName, Entry& entry, const paint::PaintRect& rect);

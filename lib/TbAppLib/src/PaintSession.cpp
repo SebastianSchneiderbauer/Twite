@@ -21,17 +21,22 @@
 
 #include "base/Logger.h"
 #include "fs/DiskIO.h"
+#include "fs/File.h"
+#include "fs/PathInfo.h"
 #include "gl/Material.h"
 #include "gl/Texture.h"
 #include "gl/TextureResource.h"
 #include "img/EncodeImage.h"
 #include "img/Image.h"
 #include "mdl/AssetManager.h"
+#include "mdl/GameConfig.h"
+#include "mdl/GameInfo.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Assets.h"
 #include "mdl/MaterialManager.h"
 #include "mdl/SaveTexture.h"
 #include "ui/MapDocument.h"
+#include "ui/OpenRaster.h"
 #include "ui/PaintTexture.h"
 
 #include "kd/contracts.h"
@@ -60,6 +65,13 @@ bool haveSamePixels(const paint::PaintDocument& lhs, const paint::PaintDocument&
 {
   return lhs.bounds() == rhs.bounds()
          && lhs.flatten(lhs.bounds()) == rhs.flatten(rhs.bounds());
+}
+
+/** Whether a texture file cannot hold everything that the document contains. */
+bool needsLayerFile(const paint::PaintDocument& document)
+{
+  return document.layers().size() > 1 || !document.layers().front().visible()
+         || document.layers().front().opacity() != 255;
 }
 
 bool canShow(const gl::Texture& texture, const paint::PaintDocument& document)
@@ -114,9 +126,7 @@ Result<const paint::PaintDocument*> PaintSession::open(const std::string& materi
     return existingDocument;
   }
 
-  // Taken first so that a change while loading isn't missed
-  auto stamp = fileStamp(materialName);
-  return loadPaintDocument(materialName) | kdl::transform([&](auto paintDocument) {
+  return loadPaintDocument(materialName) | kdl::transform([&](auto loaded) {
            const auto* material =
              m_document.map().assetManager().materialManager().material(materialName);
            contract_assert(material != nullptr);
@@ -124,9 +134,10 @@ Result<const paint::PaintDocument*> PaintSession::open(const std::string& materi
            const auto [it, inserted] = m_entries.emplace(
              kdl::str_to_lower(materialName),
              std::make_unique<Entry>(
-               std::move(paintDocument),
+               std::move(loaded.document),
                material->textureResource().id(),
-               std::move(stamp)));
+               std::move(loaded.fileStamp),
+               std::move(loaded.layerFileStamp)));
            return static_cast<const paint::PaintDocument*>(&it->second->document);
          });
 }
@@ -188,8 +199,16 @@ bool PaintSession::fileWasChanged(const std::string& materialName) const
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
   contract_pre(it != m_entries.end());
 
+  const auto& entry = *it->second;
   const auto stamp = fileStamp(materialName);
-  return stamp && stamp != it->second->fileStamp;
+  if (stamp && stamp != entry.fileStamp)
+  {
+    return true;
+  }
+
+  const auto layerStamp = layerFileStamp(materialName);
+  return layerStamp && layerStamp != entry.layerFileStamp
+         && (entry.layerFileStamp || needsLayerFile(entry.document));
 }
 
 Result<void> PaintSession::save(const std::string& materialName)
@@ -205,11 +224,19 @@ Result<void> PaintSession::save(const std::string& materialName)
            return m_document.map().assetManager().textureFilePath(materialName);
          })
          | kdl::and_then([&](const auto& path) {
-             return mdl::saveTexture(path, flattenedImage(paintDocument));
+             // A layer file that isn't needed anymore must not keep the old layers
+             return saveFiles(
+               path,
+               paintDocument,
+               entry.layerFileStamp || needsLayerFile(paintDocument));
            })
          | kdl::transform([&]() {
              // The map views show these pixels already, so nothing has to be reloaded
              entry.fileStamp = fileStamp(materialName);
+             if (entry.layerFileStamp || needsLayerFile(paintDocument))
+             {
+               entry.layerFileStamp = layerFileStamp(materialName);
+             }
              paintDocument.markAsSaved();
              paintDocumentDidChangeNotifier(paintDocument, paint::PaintRect{});
            });
@@ -224,8 +251,7 @@ Result<void> PaintSession::fork(
   auto& entry = *it->second;
   contract_pre(!entry.document.strokeActive());
 
-  auto stamp = fileStamp(materialName);
-  return loadPaintDocument(materialName) | kdl::and_then([&](auto originalDocument) {
+  return loadPaintDocument(materialName) | kdl::and_then([&](auto original) {
            return saveNewTexture(newMaterialName, entry.document) | kdl::transform([&]() {
                     if (entry.document.isModified())
                     {
@@ -234,15 +260,24 @@ Result<void> PaintSession::fork(
                       m_entries.insert_or_assign(
                         kdl::str_to_lower(newMaterialName), std::move(newEntry));
 
-                      entry.document = std::move(originalDocument);
-                      entry.fileStamp = std::move(stamp);
+                      entry.document = std::move(original.document);
+                      entry.fileStamp = std::move(original.fileStamp);
+                      entry.layerFileStamp = std::move(original.layerFileStamp);
                       updateTexture(materialName, entry, entry.document.bounds());
                       paintDocumentDidChangeNotifier(
                         entry.document, entry.document.bounds());
                     }
                   });
          })
-         | kdl::and_then([&]() { return loadNewMaterial(newMaterialName); });
+         | kdl::and_then([&]() { return loadNewMaterial(newMaterialName); })
+         | kdl::transform([&]() {
+             // The new material must exist before its files can be found
+             const auto newIt = m_entries.find(kdl::str_to_lower(newMaterialName));
+             if (newIt != m_entries.end() && needsLayerFile(newIt->second->document))
+             {
+               newIt->second->layerFileStamp = layerFileStamp(newMaterialName);
+             }
+           });
 }
 
 Result<void> PaintSession::create(
@@ -275,6 +310,30 @@ paint::PaintRect PaintSession::edit(
   return rect;
 }
 
+std::filesystem::path PaintSession::layerFilePath(
+  const std::filesystem::path& texturePath) const
+{
+  return layerSourcePath(
+    texturePath, m_document.map().gameInfo().gameConfig.materialConfig.root);
+}
+
+Result<void> PaintSession::saveFiles(
+  const std::filesystem::path& texturePath,
+  const paint::PaintDocument& document,
+  const bool saveLayers) const
+{
+  // The layers come first because they contain everything if the second step fails
+  const auto layerPath = layerFilePath(texturePath);
+  return (saveLayers ? encodeOpenRaster(document) | kdl::and_then([&](const auto& data) {
+                         return fs::Disk::createDirectory(layerPath.parent_path())
+                                | kdl::and_then(
+                                  [&](auto) { return mdl::saveFile(layerPath, data); });
+                       })
+                     : Result<void>{kdl::void_success})
+         | kdl::and_then(
+           [&]() { return mdl::saveTexture(texturePath, flattenedImage(document)); });
+}
+
 Result<void> PaintSession::saveNewTexture(
   const std::string& materialName, const paint::PaintDocument& document) const
 {
@@ -282,7 +341,7 @@ Result<void> PaintSession::saveNewTexture(
          | kdl::and_then([&](const auto& path) {
              return fs::Disk::createDirectory(path.parent_path())
                     | kdl::and_then([&](auto) {
-                        return mdl::saveTexture(path, flattenedImage(document));
+                        return saveFiles(path, document, needsLayerFile(document));
                       });
            });
 }
@@ -299,13 +358,61 @@ Result<void> PaintSession::loadNewMaterial(const std::string& materialName)
   return kdl::void_success;
 }
 
-Result<paint::PaintDocument> PaintSession::loadPaintDocument(
+Result<PaintSession::LoadedDocument> PaintSession::loadPaintDocument(
   const std::string& materialName) const
 {
+  // Taken first so that a change while loading isn't missed
+  auto stamp = fileStamp(materialName);
+  auto layerStamp = layerFileStamp(materialName);
   return m_document.map().assetManager().loadTexture(materialName)
          | kdl::and_then([](const auto& texture) { return makePaintImage(texture); })
-         | kdl::transform(
-           [](auto image) { return paint::PaintDocument{std::move(image)}; });
+         | kdl::transform([&](auto image) {
+             auto textureDocument = paint::PaintDocument{std::move(image)};
+             if (layerStamp)
+             {
+               if (
+                 auto layers =
+                   loadLayers(materialName, layerStamp->path, textureDocument))
+               {
+                 return LoadedDocument{
+                   std::move(*layers), std::move(stamp), std::move(layerStamp)};
+               }
+             }
+             return LoadedDocument{
+               std::move(textureDocument), std::move(stamp), std::nullopt};
+           });
+}
+
+std::optional<paint::PaintDocument> PaintSession::loadLayers(
+  const std::string& materialName,
+  const std::filesystem::path& path,
+  const paint::PaintDocument& textureDocument) const
+{
+  const auto warn = [&](const auto& reason) {
+    m_document.logger().warn() << fmt::format(
+      "Texture '{}' opens without its layers from {}: {}",
+      materialName,
+      path.string(),
+      reason);
+  };
+
+  return fs::Disk::openFile(path) | kdl::and_then([](const auto& file) {
+           return decodeOpenRaster(file->reader().buffer().stringView());
+         })
+         | kdl::transform([&](auto layers) -> std::optional<paint::PaintDocument> {
+             if (!haveSamePixels(layers, textureDocument))
+             {
+               warn("They do not look like the texture");
+               return std::nullopt;
+             }
+             return std::move(layers);
+           })
+         | kdl::transform_error(
+           [&](const auto& e) -> std::optional<paint::PaintDocument> {
+             warn(e.msg);
+             return std::nullopt;
+           })
+         | kdl::value();
 }
 
 std::optional<fs::DiskFileStamp> PaintSession::fileStamp(
@@ -313,6 +420,15 @@ std::optional<fs::DiskFileStamp> PaintSession::fileStamp(
 {
   return m_document.map().assetManager().textureFilePath(materialName)
          | kdl::transform([](const auto& path) { return fs::Disk::fileStamp(path); })
+         | kdl::value_or(std::optional<fs::DiskFileStamp>{});
+}
+
+std::optional<fs::DiskFileStamp> PaintSession::layerFileStamp(
+  const std::string& materialName) const
+{
+  return m_document.map().assetManager().textureFilePath(materialName)
+         | kdl::transform(
+           [&](const auto& path) { return fs::Disk::fileStamp(layerFilePath(path)); })
          | kdl::value_or(std::optional<fs::DiskFileStamp>{});
 }
 
@@ -360,15 +476,21 @@ void PaintSession::updateReplacedTextures()
     entry->textureResourceId = material->textureResource().id();
     if (!entry->document.isModified())
     {
-      auto stamp = fileStamp(materialName);
-      loadPaintDocument(materialName) | kdl::transform([&](auto paintDocument) {
-        entry->fileStamp = std::move(stamp);
-        if (haveSamePixels(paintDocument, entry->document))
+      loadPaintDocument(materialName) | kdl::transform([&](auto loaded) {
+        entry->fileStamp = std::move(loaded.fileStamp);
+
+        // Other layers can look the same. They are not worth losing the undo history, but
+        // keeping the old stamp makes sure that saving doesn't silently replace them.
+        const auto hasHistory = entry->document.canUndo() || entry->document.canRedo();
+        if (
+          haveSamePixels(loaded.document, entry->document)
+          && (hasHistory || loaded.layerFileStamp == entry->layerFileStamp))
         {
           return;
         }
 
-        entry->document = std::move(paintDocument);
+        entry->document = std::move(loaded.document);
+        entry->layerFileStamp = std::move(loaded.layerFileStamp);
         paintDocumentDidChangeNotifier(entry->document, entry->document.bounds());
       }) | kdl::transform_error([&](const auto& e) {
         m_document.logger().error() << fmt::format(
