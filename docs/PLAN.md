@@ -239,7 +239,10 @@ The files come first, without any user interface, because a mistake here could d
 ### Milestone 5: import and layers
 
 - [x] **Layer panel.** Add, remove, hide, rename, reorder and merge layers, and set their opacity.
-- [ ] **Import dialog** with palette matching and dithering.
+- [x] **Import.** Open, drop or paste an image, and choose its size, crop, scaling, colours and dithering in the form that New and Fork use. The canvas shows a live preview.
+  - The colours are all colours, those of the open texture, or a number of the image's own colours. Game palettes and the fullbright rules come with WAD support.
+  - With fewer colours, translucent pixels become opaque or transparent.
+  - An image always becomes a new texture. Pasting into a layer is not possible yet.
 - [ ] **Symmetry, wrap-around drawing and tiled preview.**
 
 ### Notes on paint sessions
@@ -259,9 +262,10 @@ Still open, to be solved with saving in milestone 4 at the latest:
 - **Eraser:** makes pixels transparent, which show up as holes in the map right away. Formats without transparency need a rule for this once saving is added.
 - **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
 - **Layers:** the *Layers* button or L shows the panel. Strokes go to the selected layer, and a hidden layer refuses them. Drag a row to reorder it, double-click it to rename it. With the list focused: arrows select, Alt with arrows moves, Space hides, Return renames, Delete removes. Dragging the opacity slider is one undo step. *Merge down* needs both layers to be visible.
+- **Import:** large images are scaled to 128 pixels, small ones keep their size and are scaled without blending. If the proportions differ, dragging the preview chooses the part that is used. Paste creates a texture only while the canvas has the focus and there is an image on the clipboard.
 - **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
 - **Pan:** scroll on a trackpad, drag with the middle button, or drag with Space held.
-- **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy, paste and duplicate still act on the map.
+- **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy and duplicate still act on the map.
 
 ### Notes on the vendored code
 
@@ -272,7 +276,7 @@ The source is LibreSprite commit `a5a7ca8`. An early test build used all of `doc
 
 In an optimised build on an M4 Mac, flattening five layers takes 0.45 ms for 256×256 pixels and 0.002 ms for the 16×16 area around a brush.
 
-Milestone 5 needs colour quantization and dithering. Those are in `render/quantization.cpp` and `render/ordered_dither.h`, and can be added then. Check the license header of every added file, not just its folder.
+Colour matching and dithering are our own code in `ImportImage.cpp`, because they are short and LibreSprite's versions depend on its `render` module. Importing a photo with 12 megapixels at 128×128 takes about 50 ms in an optimised build. The slowest case, 4096×4096 with 256 colours and the dither pattern, takes about 9 seconds and blocks the window. If more files are added, check the license header of each, not just its folder.
 
 ## Risks
 

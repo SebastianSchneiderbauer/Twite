@@ -274,6 +274,9 @@ public:
   mdl::PasteType paste();
   bool canPaste() const;
 
+  /** Whether pasting creates a texture instead of objects. */
+  bool canPasteTexture() const;
+
   void duplicateSelection();
   bool canDuplicateSelection() const;
 
@@ -380,6 +383,9 @@ public:
 
   /** Shows the texture editor if necessary. */
   void newTexture();
+
+  /** Asks for an image file and shows the texture editor if necessary. */
+  void importTexture();
   bool textureEditorVisible() const;
 
   void toggleInspector();

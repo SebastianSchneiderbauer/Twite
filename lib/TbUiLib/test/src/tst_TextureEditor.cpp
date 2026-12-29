@@ -17,9 +17,14 @@
  along with Twite. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <QClipboard>
 #include <QComboBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QPushButton>
 #include <QSlider>
 #include <QToolButton>
@@ -45,6 +50,7 @@
 #include "ui/CatchConfig.h"
 #include "ui/ColorTable.h"
 #include "ui/ElidedLabel.h"
+#include "ui/ImportPreview.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewBase.h"
 #include "ui/MapWindow.h"
@@ -53,6 +59,7 @@
 #include "ui/PaintLayerList.h"
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
+#include "ui/ReadImage.h"
 #include "ui/TextureEditor.h"
 
 #include "kd/ranges/contains.h"
@@ -457,6 +464,247 @@ TEST_CASE("TextureEditor")
       }
     }
 
+    SECTION("imports an image")
+    {
+      auto* form = editor.findChild<NewTextureForm*>();
+      auto* preview = editor.findChild<ImportPreview*>();
+      auto* nameEdit = editor.findChild<QLineEdit*>("NewTextureForm_Name");
+      auto* sizeBox = editor.findChild<QComboBox*>("NewTextureForm_Size");
+      auto* cropBox = editor.findChild<QComboBox*>("NewTextureForm_Crop");
+      auto* scalingBox = editor.findChild<QComboBox*>("NewTextureForm_Scaling");
+      auto* colorsBox = editor.findChild<QComboBox*>("NewTextureForm_Colors");
+      auto* ditheringBox = editor.findChild<QComboBox*>("NewTextureForm_Dithering");
+      auto* button = editor.findChild<QPushButton*>("NewTextureForm_Accept");
+      auto* header = editor.findChild<QWidget*>("TextureEditor_Fork")->parentWidget();
+      REQUIRE(preview != nullptr);
+
+      // red on the left, blue on the right
+      const auto makeImage = [&](const int width, const int height) {
+        auto image = paint::PaintImage{width, height};
+        image.fillRect({0, 0, width / 2, height}, Red);
+        image.fillRect({width / 2, 0, width - width / 2, height}, Blue);
+        return NamedImage{"rust", std::move(image)};
+      };
+      const auto chooseColors = [&](const int colors) {
+        colorsBox->setCurrentIndex(colorsBox->findData(colors));
+      };
+
+      map.setCurrentMaterialName("wall");
+      editor.show();
+
+      SECTION("and shows it in the meantime")
+      {
+        editor.startImport(makeImage(16, 8));
+        CHECK(form->isVisible());
+        CHECK(preview->isVisible());
+        CHECK(!editor.canvas().isVisible());
+        CHECK(!header->isEnabled());
+        CHECK(nameEdit->text() == "rust");
+        CHECK(sizeBox->currentText() == "16 x 8");
+        CHECK(!cropBox->isEnabled());
+        CHECK(!scalingBox->isEnabled());
+        CHECK(!ditheringBox->isEnabled());
+        CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 16, 8});
+
+        SECTION("until it's accepted")
+        {
+          sizeBox->setEditText("8 x 4");
+          button->click();
+          CHECK(env.fileExists("textures/rust.tga"));
+          CHECK(editor.materialName() == "rust");
+          CHECK(editor.canvas().isVisible());
+          CHECK(header->isEnabled());
+
+          const auto* paintDocument = session.document("rust");
+          REQUIRE(paintDocument != nullptr);
+          CHECK(paintDocument->bounds() == paint::PaintRect{0, 0, 8, 4});
+          CHECK(paintDocument->layers().front().image().pixel(0, 0) == Red);
+          CHECK(paintDocument->layers().front().image().pixel(7, 3) == Blue);
+        }
+
+        SECTION("until it's cancelled")
+        {
+          QTest::keyClick(&preview->canvas(), Qt::Key_Escape);
+          CHECK(editor.canvas().isVisible());
+          CHECK(header->isEnabled());
+          CHECK(editor.materialName() == "wall");
+          CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
+        }
+
+        SECTION("even if another texture is selected")
+        {
+          map.setCurrentMaterialName("floor");
+          CHECK(preview->isVisible());
+          map.setCurrentMaterialName("missing");
+          CHECK(preview->isVisible());
+          button->click();
+          CHECK(editor.materialName() == "rust");
+        }
+
+        SECTION("or until a blank one is created instead")
+        {
+          editor.startNew();
+          CHECK(editor.canvas().isVisible());
+          CHECK(form->textureSize() == TextureSize{64, 64});
+          CHECK(!colorsBox->isVisible());
+        }
+
+        SECTION("or until another image is imported")
+        {
+          editor.startImport(makeImage(6, 6));
+          CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 6, 6});
+        }
+
+        SECTION("without undoing anything in the texture behind it")
+        {
+          session.edit("wall", [&](auto& paintDocument) {
+            return paintDocument.addLayer(1, "Dirt");
+          });
+          CHECK(!editor.canUndo());
+          QTest::keyClick(&preview->canvas(), Qt::Key_Escape);
+          CHECK(editor.canUndo());
+        }
+      }
+
+      SECTION("and suggests a size for a large one")
+      {
+        editor.startImport(makeImage(1000, 500));
+        CHECK(sizeBox->currentText() == "128 x 64");
+        CHECK(sizeBox->findText("1000 x 500") >= 0);
+        CHECK(scalingBox->currentText() == "Smooth");
+
+        CHECK(defaultImportSize({4000, 3000}) == TextureSize{128, 128});
+        CHECK(defaultImportSize({300, 1200}) == TextureSize{32, 128});
+        CHECK(defaultImportSize({5000, 1}) == TextureSize{128, 1});
+        CHECK(defaultImportSize({200, 100}) == TextureSize{200, 100});
+        CHECK(
+          suggestImportSizes({100, 50})
+          == std::vector<TextureSize>{
+            {32, 16}, {64, 32}, {100, 50}, {128, 64}, {256, 128}, {512, 256}});
+      }
+
+      SECTION("and lets the user choose a part")
+      {
+        editor.startImport(makeImage(32, 16));
+        sizeBox->setEditText("16 x 16");
+        CHECK(cropBox->isEnabled());
+        CHECK(preview->result().pixel(0, 0) == Red);
+        CHECK(preview->result().pixel(15, 0) == Blue);
+
+        // to the left, far beyond the edge
+        auto& canvas = preview->canvas();
+        const auto center = canvas.rect().center();
+        const auto zoom = canvas.zoom();
+        const auto drag = [&](const int from, const int to) {
+          QTest::mousePress(
+            &canvas, Qt::LeftButton, {}, center + QPoint{int(from * zoom), 0});
+          QTest::mouseMove(&canvas, center + QPoint{int(to * zoom), 0});
+          QTest::mouseRelease(
+            &canvas, Qt::LeftButton, {}, center + QPoint{int(to * zoom), 0});
+        };
+        drag(10, -10);
+        CHECK(preview->result().pixel(0, 0) == Blue);
+
+        // It comes back at once
+        drag(0, 4);
+        CHECK(preview->result().pixel(0, 0) == Red);
+        CHECK(preview->result().pixel(4, 0) == Blue);
+
+        cropBox->setCurrentText("Stretch");
+        CHECK(preview->result().pixel(7, 0) == Red);
+        CHECK(preview->result().pixel(8, 0) == Blue);
+      }
+
+      SECTION("and reduces its colours")
+      {
+        // The texture on the wall is blue
+        map.setCurrentMaterialName("wall");
+        editor.startImport(makeImage(16, 8));
+        chooseColors(-1);
+        CHECK(colorsBox->currentText().contains("wall"));
+        CHECK(ditheringBox->isEnabled());
+        const auto wallColor =
+          session.document("wall")->layers().front().image().pixel(0, 0);
+        CHECK(preview->result().pixel(0, 0) == wallColor);
+        CHECK(preview->result().pixel(15, 0) == wallColor);
+
+        chooseColors(4);
+        CHECK(preview->result().pixel(0, 0) == Red);
+        CHECK(preview->result().pixel(15, 0) == Blue);
+      }
+
+      SECTION("only with a valid name and size")
+      {
+        editor.startImport(makeImage(16, 8));
+        sizeBox->setEditText("nothing");
+        CHECK(!button->isEnabled());
+        sizeBox->setEditText("8");
+        CHECK(button->isEnabled());
+        nameEdit->setText("floor");
+        CHECK(!button->isEnabled());
+      }
+
+      SECTION("from files, the clipboard and other programs")
+      {
+        const auto wallPath = env.dir() / "textures/Old Wall (2).tga";
+        env.createFile("textures/Old Wall (2).tga", makeTga(8, 4));
+        const auto urlOf = [](const std::filesystem::path& path) {
+          return QUrl::fromLocalFile(QString::fromStdString(path.string()));
+        };
+
+        editor.startImport(wallPath);
+        CHECK(nameEdit->text() == "old_wall_2");
+        CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 8, 4});
+
+        auto failure = QString{};
+        QObject::connect(
+          &editor, &TextureEditor::importFailed, &editor, [&](const auto& failedMessage) {
+            failure = failedMessage;
+          });
+        editor.startImport(env.dir() / "textures/broken.tga");
+        CHECK(!failure.isEmpty());
+
+        auto mimeData = QMimeData{};
+        CHECK(!hasImage(mimeData));
+        mimeData.setText("{ }");
+        CHECK(!hasImage(mimeData));
+        mimeData.setUrls({urlOf(wallPath), urlOf(wallPath)});
+        CHECK(!hasImage(mimeData));
+        mimeData.setUrls({urlOf(env.dir() / "a.map")});
+        mimeData.setImageData(QImage{2, 2, QImage::Format_RGB32});
+        CHECK(!hasImage(mimeData));
+
+        mimeData.setUrls({urlOf(env.dir() / "textures/floor.tga")});
+        auto dragEvent = QDragEnterEvent{
+          QPoint{5, 5}, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier};
+        QGuiApplication::sendEvent(&editor, &dragEvent);
+        CHECK(dragEvent.isAccepted());
+        auto* dropHint = editor.findChild<QWidget*>("TextureEditor_DropHint");
+        CHECK(dropHint->isVisible());
+        auto dropEvent = QDropEvent{
+          QPointF{5, 5}, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier};
+        QGuiApplication::sendEvent(&editor, &dropEvent);
+        CHECK(dropEvent.isAccepted());
+        CHECK(!dropHint->isVisible());
+        CHECK(nameEdit->text() == "floor_2");
+        CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 16, 16});
+
+        auto image = QImage{3, 2, QImage::Format_RGB32};
+        image.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(image);
+        // Text is pasted while the focus is in the form
+        nameEdit->setFocus();
+        CHECK(!editor.canPaste());
+        preview->canvas().setFocus();
+        CHECK(editor.canPaste());
+        editor.paste();
+        CHECK(nameEdit->text() == "image");
+        CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 3, 2});
+        CHECK(preview->result().pixel(2, 1) == Red);
+        QGuiApplication::clipboard()->clear();
+      }
+    }
+
     SECTION("creates a new texture")
     {
       auto* wallNode =
@@ -858,6 +1106,26 @@ TEST_CASE("TextureEditor")
 
       editor->canvas().setFocus();
       CHECK(!window.canRedo());
+    }
+
+    SECTION("images are pasted into the pane if it has the focus")
+    {
+      auto image = QImage{3, 2, QImage::Format_RGB32};
+      image.fill(Qt::red);
+      QGuiApplication::clipboard()->setImage(image);
+
+      window.currentMapViewBase()->setFocus();
+      CHECK(!window.canPasteTexture());
+
+      editor->canvas().setFocus();
+      CHECK(window.canPasteTexture());
+      window.pasteAtCursorPosition();
+      CHECK(editor->findChild<QLineEdit*>("NewTextureForm_Name")->text() == "image");
+
+      editor->canvas().setFocus();
+      QGuiApplication::clipboard()->setText("{ }");
+      CHECK(!window.canPasteTexture());
+      QGuiApplication::clipboard()->clear();
     }
 
     SECTION("hiding the pane gives undo back to the map")

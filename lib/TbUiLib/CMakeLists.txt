@@ -42,6 +42,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ControlListBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CrashDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CrashReporter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/CrossFade.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CurrentGameIndicator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CyclingMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DebugScribble.cpp
@@ -86,6 +87,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GlQt.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ImageListBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ImageUtils.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ImportPreview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/InfoPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/InputEvent.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Inspector.cpp
@@ -142,6 +144,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/QStyleUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/QThreadUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/QWidgetUtils.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ReadImage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RecentDocumentListBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RecentDocuments.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RenderView.cpp
@@ -237,6 +240,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ControlListBox.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CrashDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CrashReporter.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CrossFade.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CurrentGameIndicator.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CyclingMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/DebugScribble.h
@@ -281,6 +285,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/GlQt.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ImageListBox.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ImageUtils.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ImportPreview.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/InfoPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/InputEvent.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Inspector.h
@@ -339,6 +344,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/QThreadUtils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/QVecUtils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/QWidgetUtils.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ReadImage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RecentDocumentListBox.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RecentDocuments.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RenderView.h

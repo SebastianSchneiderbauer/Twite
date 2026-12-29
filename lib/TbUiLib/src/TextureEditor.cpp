@@ -19,13 +19,19 @@
 
 #include "ui/TextureEditor.h"
 
+#include <QClipboard>
 #include <QCursor>
 #include <QDataStream>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIODevice>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedLayout>
@@ -46,13 +52,16 @@
 #include "paint/PaintPalette.h"
 #include "ui/ColorButton.h"
 #include "ui/ColorTable.h"
+#include "ui/CrossFade.h"
 #include "ui/ElidedLabel.h"
+#include "ui/ImportPreview.h"
 #include "ui/MapDocument.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintCanvas.h"
 #include "ui/PaintLayerList.h"
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
+#include "ui/ReadImage.h"
 #include "ui/SlidePanel.h"
 #include "ui/ViewConstants.h"
 
@@ -138,6 +147,31 @@ std::string newLayerName(const paint::PaintDocument& document)
   }
 }
 
+/** Shows that an image can be dropped here. */
+class DropHint : public QWidget
+{
+public:
+  explicit DropHint(QWidget* parent)
+    : QWidget{parent}
+  {
+    setObjectName("TextureEditor_DropHint");
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    hide();
+  }
+
+protected:
+  void paintEvent(QPaintEvent*) override
+  {
+    auto fill = palette().color(QPalette::Highlight);
+    auto painter = QPainter{this};
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen{fill, 2.0});
+    fill.setAlpha(48);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(QRectF{rect()}.adjusted(4.0, 4.0, -4.0, -4.0), 6.0, 6.0);
+  }
+};
+
 paint::PaintRect drawLine(
   paint::PaintDocument& document,
   const QPoint& from,
@@ -199,13 +233,13 @@ void TextureEditor::setTool(const PaintTool tool)
 bool TextureEditor::canUndo() const
 {
   const auto* document = paintDocument();
-  return document && (document->canUndo() || document->strokeActive());
+  return document && !isImporting() && (document->canUndo() || document->strokeActive());
 }
 
 bool TextureEditor::canRedo() const
 {
   const auto* document = paintDocument();
-  return document && document->canRedo() && !document->strokeActive();
+  return document && !isImporting() && document->canRedo() && !document->strokeActive();
 }
 
 void TextureEditor::undo()
@@ -257,24 +291,69 @@ void TextureEditor::startFork()
 {
   if (canFork())
   {
-    startForm(
+    // The form can take the focus only when it's open
+    m_newTexturePanel->setOpen(true);
+    m_newTextureForm->start(
       NewTextureForm::Mode::Copy, suggestCopyName(m_materialName, [&](const auto& name) {
         return materialExists(name);
       }));
+    updateForm();
   }
 }
 
 void TextureEditor::startNew()
 {
-  // Textures that belong together are usually in the same folder
-  const auto folderLength = m_materialName.rfind('/') + 1;
-  const auto name = m_materialName.substr(0, folderLength) + "new";
-  startForm(
-    NewTextureForm::Mode::Blank,
-    materialExists(name)
-      ? suggestCopyName(
-          name, [&](const auto& copyName) { return materialExists(copyName); })
-      : name);
+  m_newTexturePanel->setOpen(true);
+  m_newTextureForm->start(NewTextureForm::Mode::Blank, suggestNewName("new"));
+  updateForm();
+}
+
+void TextureEditor::startImport(NamedImage image)
+{
+  m_canvas->finishStroke();
+
+  auto palette = std::vector<RgbaB>{};
+  if (!m_materialName.empty())
+  {
+    for (const auto& color : m_colors)
+    {
+      palette.push_back(toRgba(color));
+    }
+  }
+  m_newTexturePanel->setOpen(true);
+  m_newTextureForm->startImport(
+    suggestNewName(image.name),
+    {image.image.width(), image.image.height()},
+    std::move(palette),
+    m_materialName);
+  m_importPreview->setImage(std::move(image.image), *m_newTextureForm->importOptions());
+  updateForm();
+}
+
+void TextureEditor::startImport(const std::filesystem::path& path)
+{
+  readImage(path)
+    | kdl::transform([&](NamedImage image) { startImport(std::move(image)); })
+    | kdl::transform_error(
+      [&](const auto& e) { emit importFailed(QString::fromStdString(e.msg)); });
+}
+
+bool TextureEditor::canPaste() const
+{
+  const auto* mimeData = QGuiApplication::clipboard()->mimeData();
+  return mimeData && hasImage(*mimeData) && !m_newTextureForm->isAncestorOf(focusWidget())
+         && !qobject_cast<QLineEdit*>(focusWidget());
+}
+
+void TextureEditor::paste()
+{
+  if (canPaste())
+  {
+    readImage(*QGuiApplication::clipboard()->mimeData())
+      | kdl::transform([&](NamedImage image) { startImport(std::move(image)); })
+      | kdl::transform_error(
+        [&](const auto& e) { emit importFailed(QString::fromStdString(e.msg)); });
+  }
 }
 
 QByteArray TextureEditor::saveState() const
@@ -313,6 +392,16 @@ void TextureEditor::showEvent(QShowEvent* event)
 
 void TextureEditor::keyPressEvent(QKeyEvent* event)
 {
+  if (isImporting())
+  {
+    // The preview passes on the keys that it doesn't use
+    if (event->key() == Qt::Key_Escape)
+    {
+      closeForm();
+    }
+    return;
+  }
+
   // The canvas passes on the keys that it doesn't use
   if (
     event->modifiers() == Qt::NoModifier && !m_canvas->strokeActive()
@@ -342,8 +431,46 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
   QWidget::keyPressEvent(event);
 }
 
+void TextureEditor::dragEnterEvent(QDragEnterEvent* event)
+{
+  if (hasImage(*event->mimeData()))
+  {
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    crossFade(*this, rect());
+    m_dropHint->setGeometry(rect());
+    m_dropHint->raise();
+    m_dropHint->show();
+  }
+}
+
+void TextureEditor::dragLeaveEvent(QDragLeaveEvent*)
+{
+  crossFade(*this, rect());
+  m_dropHint->hide();
+}
+
+void TextureEditor::dropEvent(QDropEvent* event)
+{
+  m_dropHint->hide();
+  if (hasImage(*event->mimeData()))
+  {
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    readImage(*event->mimeData()) | kdl::transform([&](NamedImage image) {
+      startImport(std::move(image));
+      activateWindow();
+    }) | kdl::transform_error([&](const auto& e) {
+      emit importFailed(QString::fromStdString(e.msg));
+    });
+  }
+}
+
 void TextureEditor::createGui()
 {
+  setAcceptDrops(true);
+  m_dropHint = new DropHint{this};
+
   m_nameLabel = new ElidedLabel{Qt::ElideRight};
   m_nameLabel->setObjectName("TextureEditor_Name");
 
@@ -381,6 +508,8 @@ void TextureEditor::createGui()
   m_canvas = new PaintCanvas{};
   m_canvas->setObjectName("TextureEditor_Canvas");
 
+  m_importPreview = new ImportPreview{};
+
   m_messageLabel = new QLabel{};
   m_messageLabel->setObjectName("TextureEditor_Message");
   m_messageLabel->setAlignment(Qt::AlignCenter);
@@ -392,12 +521,24 @@ void TextureEditor::createGui()
   newButton->setObjectName("TextureEditor_New");
   connect(newButton, &QPushButton::clicked, this, &TextureEditor::startNew);
 
+  auto* importButton = new QPushButton{tr("Import Image...")};
+  importButton->setObjectName("TextureEditor_Import");
+  importButton->setToolTip(tr("You can also drop or paste an image here"));
+  connect(importButton, &QPushButton::clicked, this, &TextureEditor::importRequested);
+
+  auto* buttonLayout = new QHBoxLayout{};
+  buttonLayout->setSpacing(LayoutConstants::WideHMargin);
+  buttonLayout->addStretch(1);
+  buttonLayout->addWidget(newButton);
+  buttonLayout->addWidget(importButton);
+  buttonLayout->addStretch(1);
+
   auto* messageLayout = new QVBoxLayout{};
   messageLayout->setContentsMargins(0, 0, 0, 0);
   messageLayout->setSpacing(0);
   messageLayout->addStretch(1);
   messageLayout->addWidget(m_messageLabel);
-  messageLayout->addWidget(newButton, 0, Qt::AlignHCenter);
+  messageLayout->addLayout(buttonLayout);
   messageLayout->addStretch(1);
 
   m_messagePanel = new QWidget{};
@@ -435,6 +576,7 @@ void TextureEditor::createGui()
   m_contentLayout = new QStackedLayout{};
   m_contentLayout->addWidget(m_canvas);
   m_contentLayout->addWidget(m_messagePanel);
+  m_contentLayout->addWidget(m_importPreview);
 
   auto* layout = new QVBoxLayout{};
   layout->setContentsMargins(0, 0, 0, 0);
@@ -479,6 +621,13 @@ void TextureEditor::createGui()
     &NewTextureForm::textureChanged,
     this,
     &TextureEditor::updateFormMessage);
+  connect(m_newTextureForm, &NewTextureForm::importOptionsChanged, this, [&]() {
+    if (const auto options = m_newTextureForm->importOptions(); options && isImporting())
+    {
+      m_importPreview->setOptions(*options);
+    }
+    updateFormMessage();
+  });
   connect(
     m_newTextureForm, &NewTextureForm::accepted, this, &TextureEditor::createTexture);
   connect(m_newTextureForm, &NewTextureForm::cancelled, this, &TextureEditor::closeForm);
@@ -608,15 +757,12 @@ void TextureEditor::updateMaterial()
   m_paintSession.open(materialName) | kdl::transform([&](const auto* document) {
     m_materialName = materialName;
     m_canvas->setDocument(document);
-    m_header->show();
-    m_palettePanel->show();
-    m_contentLayout->setCurrentWidget(m_canvas);
     m_activeLayer = initialLayer(*document);
     m_activeImage = nullptr;
     m_canReplaceOpacity = false;
     updateName();
     updateLayers();
-    updateLayerPanelOpen();
+    updateContent();
     updatePalette();
     emit undoStateChanged();
   }) | kdl::transform_error([&](const auto& e) {
@@ -642,13 +788,35 @@ void TextureEditor::closeMaterial()
   }
 }
 
+void TextureEditor::updateContent()
+{
+  const auto hasMaterial = !m_materialName.empty();
+  auto* content = isImporting() ? static_cast<QWidget*>(m_importPreview)
+                  : hasMaterial ? static_cast<QWidget*>(m_canvas)
+                                : m_messagePanel;
+  if (content != m_contentLayout->currentWidget())
+  {
+    crossFade(*this, m_contentLayout->geometry());
+    m_contentLayout->setCurrentWidget(content);
+    if (content != m_importPreview)
+    {
+      m_importPreview->clear();
+    }
+    emit undoStateChanged();
+  }
+
+  m_header->setVisible(hasMaterial);
+  m_palettePanel->setVisible(hasMaterial);
+  // They belong to the texture, which cannot be seen during an import
+  m_header->setEnabled(!isImporting());
+  m_palettePanel->setEnabled(!isImporting());
+  updateLayerPanelOpen();
+}
+
 void TextureEditor::showMessage(const QString& message)
 {
-  m_header->hide();
-  updateLayerPanelOpen();
-  m_palettePanel->hide();
   m_messageLabel->setText(message);
-  m_contentLayout->setCurrentWidget(m_messagePanel);
+  updateContent();
 }
 
 void TextureEditor::updateName()
@@ -693,7 +861,8 @@ void TextureEditor::updateLayers()
 
 void TextureEditor::updateLayerPanelOpen()
 {
-  m_layerSlidePanel->setOpen(m_layersButton->isChecked() && !m_materialName.empty());
+  m_layerSlidePanel->setOpen(
+    m_layersButton->isChecked() && !m_materialName.empty() && !isImporting());
   if (!m_layerSlidePanel->isOpen() && m_layerSlidePanel->isAncestorOf(focusWidget()))
   {
     m_canvas->setFocus();
@@ -740,19 +909,34 @@ void TextureEditor::setLayerOpacity(const uint8_t opacity, const bool replacesPr
   });
 }
 
+bool TextureEditor::isImporting() const
+{
+  return m_newTexturePanel->isOpen()
+         && m_newTextureForm->mode() == NewTextureForm::Mode::Import;
+}
+
 bool TextureEditor::materialExists(const std::string& materialName) const
 {
   return m_document.map().assetManager().materialManager().material(materialName)
          != nullptr;
 }
 
-void TextureEditor::startForm(
-  const NewTextureForm::Mode mode, const std::string& materialName)
+std::string TextureEditor::suggestNewName(const std::string& name) const
 {
-  m_newTexturePanel->setOpen(true);
-  m_newTextureForm->start(mode, materialName);
+  // Textures that belong together are usually in the same folder
+  const auto folderLength = m_materialName.rfind('/') + 1;
+  const auto fullName = m_materialName.substr(0, folderLength) + name;
+  return materialExists(fullName)
+           ? suggestCopyName(
+               fullName, [&](const auto& copyName) { return materialExists(copyName); })
+           : fullName;
+}
+
+void TextureEditor::updateForm()
+{
   updateFormFaces();
   updateFormMessage();
+  updateContent();
 }
 
 void TextureEditor::updateFormFaces()
@@ -790,6 +974,8 @@ void TextureEditor::updateFormMessage()
             m_newTextureForm->setHint(
               isCopy && m_paintSession.isModified(m_materialName)
                 ? tr("Your unsaved strokes move to the copy.")
+              : m_newTextureForm->cropsImage()
+                ? tr("Drag the image to choose the part that is used.")
                 : QString{});
           }
         })
@@ -809,8 +995,9 @@ void TextureEditor::createTexture()
   const auto size = m_newTextureForm->textureSize();
   const auto faces = m_newTextureForm->faces();
 
-  (isCopy ? m_paintSession.fork(oldName, newName)
-          : m_paintSession.create(newName, size->width, size->height))
+  (isCopy          ? m_paintSession.fork(oldName, newName)
+   : isImporting() ? m_paintSession.create(newName, m_importPreview->result())
+                   : m_paintSession.create(newName, size->width, size->height))
     | kdl::transform([&]() {
         auto& map = m_document.map();
         const auto facesToChange =
@@ -822,7 +1009,8 @@ void TextureEditor::createTexture()
         enableMaterialCollection(map, newName);
 
         const auto description = isCopy ? "Forked texture " + oldName + " to " + newName
-                                        : "Created texture " + newName;
+                                 : isImporting() ? "Imported texture " + newName
+                                                 : "Created texture " + newName;
         if (mdl::replaceMaterial(map, facesToChange, newName))
         {
           m_document.logger().info() << description;
@@ -835,6 +1023,7 @@ void TextureEditor::createTexture()
 
         m_newTexturePanel->setOpen(false);
         map.setCurrentMaterialName(newName);
+        updateContent();
         m_canvas->setFocus();
       })
     | kdl::transform_error(
@@ -844,6 +1033,7 @@ void TextureEditor::createTexture()
 void TextureEditor::closeForm()
 {
   m_newTexturePanel->setOpen(false);
+  updateContent();
   m_canvas->setFocus();
 }
 

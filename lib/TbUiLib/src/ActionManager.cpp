@@ -870,6 +870,15 @@ void ActionManager::createFileMenu()
     }));
   fileMenu.addItem(addAction(
     Action{
+      "Menu/File/Import Image...",
+      "Import Image...",
+      ActionContext::Any,
+      KeySequence{},
+      [](auto& context) { context.mapWindow().importTexture(); },
+      [](const auto& context) { return context.hasDocument(); },
+    }));
+  fileMenu.addItem(addAction(
+    Action{
       "Menu/File/Fork Texture...",
       "Fork Texture...",
       ActionContext::Any,
@@ -1076,7 +1085,9 @@ void ActionManager::createEditMenu()
       standardShortcut(StandardShortcut::Paste),
       [](auto& context) { context.mapWindow().pasteAtCursorPosition(); },
       [](const auto& context) {
-        return context.hasDocument() && context.mapWindow().canPaste();
+        return context.hasDocument()
+               && (context.mapWindow().canPaste()
+                   || context.mapWindow().canPasteTexture());
       },
     }),
     MenuEntryType::Paste);

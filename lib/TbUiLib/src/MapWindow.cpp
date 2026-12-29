@@ -90,6 +90,7 @@
 #include "ui/FaceInspector.h"
 #include "ui/FaceTool.h"
 #include "ui/InfoPanel.h"
+#include "ui/FileDialogDefaultDir.h"
 #include "ui/Inspector.h"
 #include "ui/LaunchGameEngineDialog.h"
 #include "ui/MapDocument.h"
@@ -101,6 +102,7 @@
 #include "ui/PaintCanvas.h"
 #include "ui/PaintSession.h"
 #include "ui/QPathUtils.h"
+#include "ui/ReadImage.h"
 #include "ui/QStringUtils.h"
 #include "ui/QStyleUtils.h"
 #include "ui/QVecUtils.h"
@@ -1019,6 +1021,12 @@ void MapWindow::bindEvents()
     this,
     &MapWindow::updateActionStateDelayed);
   connect(
+    m_textureEditor, &TextureEditor::importRequested, this, &MapWindow::importTexture);
+  connect(
+    m_textureEditor, &TextureEditor::importFailed, this, [this](const auto& message) {
+      QMessageBox::critical(this, tr("Import Image"), message);
+    });
+  connect(
     m_gridChoice,
     QOverload<int>::of(&QComboBox::activated),
     this,
@@ -1552,6 +1560,12 @@ bool MapWindow::canCopySelection() const
 
 void MapWindow::pasteAtCursorPosition()
 {
+  if (canPasteTexture())
+  {
+    m_textureEditor->paste();
+    return;
+  }
+
   if (canPaste())
   {
     auto& map = m_document->map();
@@ -1627,6 +1641,11 @@ bool MapWindow::canPaste() const
   const auto* clipboard = QApplication::clipboard();
   const auto* mimeData = clipboard->mimeData();
   return mimeData && mimeData->hasText();
+}
+
+bool MapWindow::canPasteTexture() const
+{
+  return textureEditorHasFocus() && m_textureEditor->canPaste();
 }
 
 void MapWindow::duplicateSelection()
@@ -2242,6 +2261,25 @@ void MapWindow::newTexture()
     toggleTextureEditor();
   }
   m_textureEditor->startNew();
+}
+
+void MapWindow::importTexture()
+{
+  const auto fileName = QFileDialog::getOpenFileName(
+    this,
+    tr("Import Image"),
+    fileDialogDefaultDirectory(FileDialogDir::MaterialCollection),
+    imageFileFilter());
+  if (!fileName.isEmpty())
+  {
+    updateFileDialogDefaultDirectoryWithFilename(
+      FileDialogDir::MaterialCollection, fileName);
+    if (m_textureEditor->isHidden())
+    {
+      toggleTextureEditor();
+    }
+    m_textureEditor->startImport(pathFromQString(fileName));
+  }
 }
 
 void MapWindow::toggleTextureEditor()

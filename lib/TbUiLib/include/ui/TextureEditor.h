@@ -28,6 +28,7 @@
 #include "ui/NewTextureForm.h"
 #include "ui/PaintToolBar.h"
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -51,10 +52,12 @@ class ColorButton;
 class ColorTable;
 class MapDocument;
 class ElidedLabel;
+class ImportPreview;
 class PaintCanvas;
 class PaintLayerPanel;
 class PaintSession;
 class SlidePanel;
+struct NamedImage;
 
 /**
  * The pane in which the current material's texture is edited.
@@ -108,6 +111,8 @@ private:
   PaintLayerPanel* m_layerPanel = nullptr;
   SlidePanel* m_layerSlidePanel = nullptr;
   PaintCanvas* m_canvas = nullptr;
+  ImportPreview* m_importPreview = nullptr;
+  QWidget* m_dropHint = nullptr;
   QWidget* m_messagePanel = nullptr;
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
@@ -149,15 +154,32 @@ public:
   /** Asks for the name and the size of a new texture. */
   void startNew();
 
+  /** Asks how to turn the image into a new texture, and shows a preview. */
+  void startImport(NamedImage image);
+
+  /** Reads an image file and starts the import. */
+  void startImport(const std::filesystem::path& path);
+
+  /** Whether there is an image on the clipboard and the focus isn't in a text field. */
+  bool canPaste() const;
+  void paste();
+
   QByteArray saveState() const;
   bool restoreState(const QByteArray& state);
 
 signals:
   void undoStateChanged();
 
+  /** The user wants to choose an image file. */
+  void importRequested();
+  void importFailed(const QString& message);
+
 protected:
   void showEvent(QShowEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
+  void dragEnterEvent(QDragEnterEvent* event) override;
+  void dragLeaveEvent(QDragLeaveEvent* event) override;
+  void dropEvent(QDropEvent* event) override;
 
 private:
   void createGui();
@@ -167,6 +189,8 @@ private:
 
   void updateMaterial();
   void closeMaterial();
+  /** Shows the canvas, the preview of an import, or a message. */
+  void updateContent();
   void showMessage(const QString& message);
   void updateName();
   void updateZoom();
@@ -180,9 +204,12 @@ private:
   void removeLayer(size_t layer);
   void setLayerOpacity(uint8_t opacity, bool replacesPrevious);
 
+  bool isImporting() const;
   bool materialExists(const std::string& materialName) const;
 
-  void startForm(NewTextureForm::Mode mode, const std::string& materialName);
+  /** A name in the folder of the current texture. */
+  std::string suggestNewName(const std::string& name) const;
+  void updateForm();
   void updateFormFaces();
   void updateFormMessage();
   void createTexture();

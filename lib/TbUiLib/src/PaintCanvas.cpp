@@ -287,7 +287,14 @@ void PaintCanvas::keyPressEvent(QKeyEvent* event)
   switch (event->key())
   {
   case Qt::Key_Escape:
-    cancelStroke();
+    if (strokeActive())
+    {
+      cancelStroke();
+    }
+    else
+    {
+      QWidget::keyPressEvent(event);
+    }
     break;
   case Qt::Key_Plus:
   case Qt::Key_Equal:

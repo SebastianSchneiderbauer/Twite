@@ -21,9 +21,12 @@
 
 #include <QWidget>
 
+#include "paint/ImportImage.h"
+
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 class QComboBox;
 class QFormLayout;
@@ -45,6 +48,13 @@ struct TextureSize
 /** Reads a size like 64 x 128, or just 64 for a square. */
 std::optional<TextureSize> parseTextureSize(const QString& str);
 
+/** Sizes with powers of two and roughly the same proportions, and the size itself. */
+std::vector<TextureSize> suggestImportSizes(const TextureSize& size);
+
+/** Small images are probably textures already, and larger ones become 128 pixels large.
+ */
+TextureSize defaultImportSize(const TextureSize& size);
+
 /** The faces that get the new texture. */
 enum class TextureFaces
 {
@@ -61,7 +71,8 @@ std::string suggestCopyName(
 
 /**
  * Asks for the name of a new texture and for the faces that should use it. The texture is
- * either a copy of another one, or it's blank, and then this also asks for its size.
+ * a copy of another one, blank, or made from an image. This also asks for its size unless
+ * it's a copy, and for the way in which an image is converted.
  */
 class NewTextureForm : public QWidget
 {
@@ -71,6 +82,7 @@ public:
   {
     Copy,
     Blank,
+    Import,
   };
 
 private:
@@ -79,9 +91,19 @@ private:
   QFormLayout* m_fieldLayout = nullptr;
   QLineEdit* m_nameEdit = nullptr;
   QComboBox* m_sizeComboBox = nullptr;
+  QComboBox* m_cropComboBox = nullptr;
+  QComboBox* m_scalingComboBox = nullptr;
+  QWidget* m_sizeRow = nullptr;
+  QComboBox* m_colorsComboBox = nullptr;
+  QComboBox* m_ditheringComboBox = nullptr;
+  QWidget* m_colorsRow = nullptr;
   QComboBox* m_facesComboBox = nullptr;
   QLabel* m_messageLabel = nullptr;
   QPushButton* m_acceptButton = nullptr;
+
+  // Only used for an import
+  TextureSize m_imageSize = {0, 0};
+  std::vector<RgbaB> m_palette;
 
   // The suggested faces follow the selection until the user chooses
   bool m_facesChosen = false;
@@ -100,6 +122,22 @@ public:
   /** Suggests a name, selects the part after the folder and takes the focus. */
   void start(Mode mode, const std::string& name);
 
+  /**
+   * Asks how to convert an image of the given size. The palette can be used for it unless
+   * it's empty, and the given name says where it comes from.
+   */
+  void startImport(
+    const std::string& name,
+    const TextureSize& imageSize,
+    std::vector<RgbaB> palette,
+    const std::string& paletteName);
+
+  /** Returns nothing if the size is invalid. */
+  std::optional<paint::ImportOptions> importOptions() const;
+
+  /** Whether a part of the image is cut off. */
+  bool cropsImage() const;
+
   /** Suggests the selected faces if there are any, and no faces otherwise. */
   void setFaceCounts(size_t selectedFaces, size_t allFaces);
 
@@ -110,6 +148,7 @@ public:
 
 signals:
   void textureChanged();
+  void importOptionsChanged();
   void accepted();
   void cancelled();
 
@@ -119,6 +158,8 @@ protected:
 
 private:
   void createGui();
+  void setSizes(const std::vector<TextureSize>& sizes, const TextureSize& size);
+  void updateImportOptions();
   void accept();
 };
 
