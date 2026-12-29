@@ -83,30 +83,31 @@ std::filesystem::path textureBackupPath(const std::filesystem::path& path)
   return kdl::path_add_extension(path, ".bak");
 }
 
+Result<void> saveFile(const std::filesystem::path& path, const std::string& contents)
+{
+  // Write through a symbolic link instead of replacing it
+  auto error = std::error_code{};
+  const auto canonicalPath = std::filesystem::weakly_canonical(path, error);
+  const auto targetPath = error ? path : canonicalPath;
+  const auto tmpPath = kdl::path_add_extension(targetPath, ".tmp");
+
+  const auto exists = fs::Disk::pathInfo(targetPath) != fs::PathInfo::Unknown;
+  return (exists ? checkWritable(targetPath)
+                     | kdl::and_then([&]() { return createBackup(targetPath); })
+                 : Result<void>{kdl::void_success})
+         | kdl::and_then([&]() { return writeFile(tmpPath, contents); })
+         | kdl::and_then([&]() { return fs::Disk::moveFile(tmpPath, targetPath); })
+         | kdl::or_else([&](auto e) -> Result<void> {
+             auto ignored = std::error_code{};
+             std::filesystem::remove(tmpPath, ignored);
+             return e;
+           });
+}
+
 Result<void> saveTexture(const std::filesystem::path& path, const img::Image& image)
 {
   return img::encodeImage(image, path.extension())
-         | kdl::and_then([&](const auto& contents) -> Result<void> {
-             // Write through a symbolic link instead of replacing it
-             auto error = std::error_code{};
-             const auto canonicalPath = std::filesystem::weakly_canonical(path, error);
-             const auto targetPath = error ? path : canonicalPath;
-             const auto tmpPath = kdl::path_add_extension(targetPath, ".tmp");
-
-             const auto exists = fs::Disk::pathInfo(targetPath) != fs::PathInfo::Unknown;
-             return (exists ? checkWritable(targetPath) | kdl::and_then([&]() {
-                                return createBackup(targetPath);
-                              })
-                            : Result<void>{kdl::void_success})
-                    | kdl::and_then([&]() { return writeFile(tmpPath, contents); })
-                    | kdl::and_then(
-                      [&]() { return fs::Disk::moveFile(tmpPath, targetPath); })
-                    | kdl::or_else([&](auto e) -> Result<void> {
-                        auto ignored = std::error_code{};
-                        std::filesystem::remove(tmpPath, ignored);
-                        return e;
-                      });
-           });
+         | kdl::and_then([&](const auto& contents) { return saveFile(path, contents); });
 }
 
 } // namespace tb::mdl

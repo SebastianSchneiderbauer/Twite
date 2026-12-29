@@ -22,6 +22,7 @@
 #include "base/Result.h"
 
 #include <filesystem>
+#include <string>
 
 namespace tb::img
 {
@@ -31,17 +32,22 @@ struct Image;
 namespace tb::mdl
 {
 
-/** Where saveTexture keeps the original of the texture file at the given path. */
+/** Where saveFile keeps the original of the file at the given path. */
 std::filesystem::path textureBackupPath(const std::filesystem::path& path);
 
 /**
- * Writes an image to a texture file on the disk, in the format given by the extension of
- * the path. The folder must exist.
+ * Writes a file to the disk. The folder must exist.
  *
  * If there is a file at the path already, it is copied to its backup path first, unless
  * there is a backup already. So the backup is the file as it was before it was first
  * saved. The new file takes the place of the old one only once it's complete, so that no
- * error can leave a damaged texture behind.
+ * error can leave a damaged file behind.
+ */
+Result<void> saveFile(const std::filesystem::path& path, const std::string& contents);
+
+/**
+ * Writes an image to a texture file on the disk, in the format given by the extension of
+ * the path, see saveFile.
  */
 Result<void> saveTexture(const std::filesystem::path& path, const img::Image& image);
 

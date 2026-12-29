@@ -28,8 +28,11 @@
 namespace tb::paint
 {
 
-PaintLayer::PaintLayer(std::string name, PaintImage image)
+PaintLayer::PaintLayer(
+  std::string name, PaintImage image, const bool visible, const uint8_t opacity)
   : m_name{std::move(name)}
+  , m_visible{visible}
+  , m_opacity{opacity}
   , m_image{std::make_shared<PaintImage>(std::move(image))}
 {
 }
@@ -59,6 +62,18 @@ PaintDocument::PaintDocument(PaintImage image, std::string layerName)
   , m_height{image.height()}
 {
   m_layers.push_back(PaintLayer{std::move(layerName), std::move(image)});
+}
+
+PaintDocument::PaintDocument(std::vector<PaintLayer> layers)
+  : m_layers{std::move(layers)}
+{
+  contract_pre(!m_layers.empty());
+
+  m_width = m_layers.front().image().width();
+  m_height = m_layers.front().image().height();
+  contract_pre(std::ranges::all_of(m_layers, [&](const auto& layer) {
+    return layer.image().bounds() == bounds();
+  }));
 }
 
 int PaintDocument::width() const

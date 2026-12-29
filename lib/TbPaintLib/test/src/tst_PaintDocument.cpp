@@ -80,6 +80,22 @@ TEST_CASE("PaintDocument")
   auto document = PaintDocument{filled(4, 2, Blue)};
   const auto bounds = PaintRect{0, 0, 4, 2};
 
+  SECTION("constructor with layers")
+  {
+    auto layers = std::vector<PaintLayer>{};
+    layers.emplace_back("Bottom", filled(4, 2, Blue));
+    layers.emplace_back("Top", filled(4, 2, Blue), false, uint8_t(128));
+
+    const auto layered = PaintDocument{std::move(layers)};
+    CHECK(layered.bounds() == bounds);
+    REQUIRE(layered.layers().size() == 2);
+    CHECK(layered.layers()[0].visible());
+    CHECK(layered.layers()[1].name() == "Top");
+    CHECK(!layered.layers()[1].visible());
+    CHECK(layered.layers()[1].opacity() == 128);
+    CHECK(!layered.isModified());
+  }
+
   SECTION("constructor")
   {
     CHECK(document.width() == 4);

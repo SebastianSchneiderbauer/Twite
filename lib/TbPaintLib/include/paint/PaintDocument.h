@@ -45,9 +45,10 @@ private:
   // Shared with the undo history, which keeps the images of removed layers
   std::shared_ptr<PaintImage> m_image;
 
-  PaintLayer(std::string name, PaintImage image);
-
 public:
+  PaintLayer(
+    std::string name, PaintImage image, bool visible = true, uint8_t opacity = 255);
+
   const std::string& name() const;
   bool visible() const;
   uint8_t opacity() const;
@@ -106,6 +107,9 @@ private:
 public:
   /** Creates a document with one layer. */
   explicit PaintDocument(PaintImage image, std::string layerName = "Background");
+
+  /** The layers from bottom to top. There must be at least one, all of the same size. */
+  explicit PaintDocument(std::vector<PaintLayer> layers);
 
   PaintDocument(const PaintDocument&) = delete;
   PaintDocument& operator=(const PaintDocument&) = delete;
