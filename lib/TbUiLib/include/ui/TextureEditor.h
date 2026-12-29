@@ -24,6 +24,7 @@
 
 #include "base/Color.h"
 #include "base/NotifierConnection.h"
+#include "ui/NewTextureForm.h"
 #include "ui/PaintToolBar.h"
 
 #include <optional>
@@ -45,7 +46,6 @@ namespace tb::ui
 {
 class ColorButton;
 class ColorTable;
-class ForkTextureForm;
 class MapDocument;
 class PaintCanvas;
 class PaintSession;
@@ -89,9 +89,10 @@ private:
   PaintToolBar* m_toolBar = nullptr;
   ColorButton* m_colorButton = nullptr;
   QToolButton* m_zoomButton = nullptr;
-  ForkTextureForm* m_forkForm = nullptr;
-  SlidePanel* m_forkPanel = nullptr;
+  NewTextureForm* m_newTextureForm = nullptr;
+  SlidePanel* m_newTexturePanel = nullptr;
   PaintCanvas* m_canvas = nullptr;
+  QWidget* m_messagePanel = nullptr;
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
   QScrollArea* m_palettePanel = nullptr;
@@ -125,6 +126,9 @@ public:
   /** Asks for the name of a copy of the texture. */
   void startFork();
 
+  /** Asks for the name and the size of a new texture. */
+  void startNew();
+
   QByteArray saveState() const;
   bool restoreState(const QByteArray& state);
 
@@ -149,10 +153,13 @@ private:
   void updatePalette();
   void updatePaletteSelection();
 
-  void updateForkFaces();
-  void updateForkMessage();
-  void fork();
-  void closeForkForm();
+  bool materialExists(const std::string& materialName) const;
+
+  void startForm(NewTextureForm::Mode mode, const std::string& materialName);
+  void updateFormFaces();
+  void updateFormMessage();
+  void createTexture();
+  void closeForm();
 
   void startStroke(const QPoint& pixel);
   void continueStroke(const QPoint& from, const QPoint& to);

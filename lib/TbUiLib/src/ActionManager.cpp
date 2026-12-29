@@ -861,6 +861,15 @@ void ActionManager::createFileMenu()
 
   fileMenu.addItem(addAction(
     Action{
+      "Menu/File/New Texture...",
+      "New Texture...",
+      ActionContext::Any,
+      KeySequence{},
+      [](auto& context) { context.mapWindow().newTexture(); },
+      [](const auto& context) { return context.hasDocument(); },
+    }));
+  fileMenu.addItem(addAction(
+    Action{
       "Menu/File/Fork Texture...",
       "Fork Texture...",
       ActionContext::Any,

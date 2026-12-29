@@ -42,10 +42,10 @@
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
 #include "ui/ColorTable.h"
-#include "ui/ForkTextureForm.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewBase.h"
 #include "ui/MapWindow.h"
+#include "ui/NewTextureForm.h"
 #include "ui/PaintCanvas.h"
 #include "ui/PaintSession.h"
 #include "ui/TextureEditor.h"
@@ -111,11 +111,11 @@ void drag(PaintCanvas& canvas, const QPoint& from, const QPoint& to)
 
 } // namespace
 
-TEST_CASE("suggestForkName")
+TEST_CASE("suggestCopyName")
 {
   const auto suggest = [](
                          const std::string& name, const std::vector<std::string>& taken) {
-    return suggestForkName(name, [&](const auto& candidate) {
+    return suggestCopyName(name, [&](const auto& candidate) {
       return kdl::ranges::contains(taken, candidate);
     });
   };
@@ -127,6 +127,21 @@ TEST_CASE("suggestForkName")
   CHECK(suggest("wall_", {}) == "wall__2");
   CHECK(suggest("wall1", {}) == "wall1_2");
   CHECK(suggest("_1", {}) == "_1_2");
+}
+
+TEST_CASE("parseTextureSize")
+{
+  CHECK(parseTextureSize("64 x 128") == TextureSize{64, 128});
+  CHECK(parseTextureSize("64X128") == TextureSize{64, 128});
+  CHECK(parseTextureSize(" 32 ") == TextureSize{32, 32});
+  CHECK(parseTextureSize("4096x1") == TextureSize{4096, 1});
+
+  CHECK(parseTextureSize("") == std::nullopt);
+  CHECK(parseTextureSize("64 x") == std::nullopt);
+  CHECK(parseTextureSize("0 x 64") == std::nullopt);
+  CHECK(parseTextureSize("4097 x 64") == std::nullopt);
+  CHECK(parseTextureSize("-64") == std::nullopt);
+  CHECK(parseTextureSize("64 x 64 x 64") == std::nullopt);
 }
 
 TEST_CASE("TextureEditor")
@@ -204,6 +219,71 @@ TEST_CASE("TextureEditor")
       CHECK(message->isVisible());
     }
 
+    SECTION("creates a new texture")
+    {
+      auto* wallNode =
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+      auto* floorNode =
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "floor"));
+
+      auto* form = editor.findChild<NewTextureForm*>();
+      auto* nameEdit = editor.findChild<QLineEdit*>("NewTextureForm_Name");
+      auto* sizeBox = editor.findChild<QComboBox*>("NewTextureForm_Size");
+      auto* button = editor.findChild<QPushButton*>("NewTextureForm_Accept");
+      editor.show();
+
+      // without a current texture
+      editor.findChild<QPushButton*>("TextureEditor_New")->click();
+      CHECK(form->isVisible());
+      CHECK(sizeBox->isVisible());
+      CHECK(nameEdit->text() == "new");
+      CHECK(form->textureSize() == TextureSize{64, 64});
+      CHECK(form->faces() == TextureFaces::None);
+
+      SECTION("on the selected faces, whatever they show")
+      {
+        mdl::selectNodes(map, {wallNode, floorNode});
+        // selecting a face shows its texture, and the form must stay
+        map.setCurrentMaterialName("wall");
+        CHECK(editor.materialName() == "wall");
+        CHECK(form->isVisible());
+        CHECK(form->faces() == TextureFaces::Selected);
+
+        nameEdit->setText("base/panel");
+        sizeBox->setEditText("16 x 8");
+        button->click();
+
+        CHECK(env.fileExists("textures/base/panel.tga"));
+        CHECK(editor.materialName() == "base/panel");
+        CHECK(session.document("base/panel")->bounds() == paint::PaintRect{0, 0, 16, 8});
+        CHECK(mdl::facesWithMaterial(map, "base/panel").size() == 12);
+        CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
+
+        editor.startNew();
+        CHECK(nameEdit->text() == "base/new");
+      }
+
+      SECTION("checks the size")
+      {
+        sizeBox->setEditText("big");
+        CHECK(!button->isEnabled());
+        sizeBox->setEditText("32");
+        CHECK(button->isEnabled());
+
+        button->click();
+        editor.startNew();
+        CHECK(nameEdit->text() == "new_2");
+      }
+
+      SECTION("forking instead hides the size")
+      {
+        map.setCurrentMaterialName("wall");
+        editor.startFork();
+        CHECK(!sizeBox->isVisible());
+        CHECK(nameEdit->text() == "wall_2");
+      }
+    }
+
     SECTION("draws with the pencil")
     {
       map.setCurrentMaterialName("wall");
@@ -239,11 +319,11 @@ TEST_CASE("TextureEditor")
           mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
         mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
 
-        auto* form = editor.findChild<ForkTextureForm*>();
-        auto* nameEdit = editor.findChild<QLineEdit*>("ForkTextureForm_Name");
-        auto* facesBox = editor.findChild<QComboBox*>("ForkTextureForm_Faces");
-        auto* button = editor.findChild<QPushButton*>("ForkTextureForm_Fork");
-        auto* messageLabel = editor.findChild<QLabel*>("ForkTextureForm_Message");
+        auto* form = editor.findChild<NewTextureForm*>();
+        auto* nameEdit = editor.findChild<QLineEdit*>("NewTextureForm_Name");
+        auto* facesBox = editor.findChild<QComboBox*>("NewTextureForm_Faces");
+        auto* button = editor.findChild<QPushButton*>("NewTextureForm_Accept");
+        auto* messageLabel = editor.findChild<QLabel*>("NewTextureForm_Message");
         REQUIRE(form != nullptr);
         CHECK(!form->isVisible());
 
@@ -251,7 +331,7 @@ TEST_CASE("TextureEditor")
         CHECK(form->isVisible());
         CHECK(nameEdit->text() == "wall_2");
         CHECK(messageLabel->text().contains("unsaved strokes"));
-        CHECK(form->faces() == ForkFaces::None);
+        CHECK(form->faces() == TextureFaces::None);
 
         SECTION("shows why a name cannot be used")
         {
@@ -289,21 +369,21 @@ TEST_CASE("TextureEditor")
         SECTION("the suggested faces follow the selection until the user chooses")
         {
           mdl::selectNodes(map, {wallNode});
-          CHECK(form->faces() == ForkFaces::Selected);
+          CHECK(form->faces() == TextureFaces::Selected);
           mdl::deselectAll(map);
-          CHECK(form->faces() == ForkFaces::None);
+          CHECK(form->faces() == TextureFaces::None);
 
           facesBox->setFocus();
           QTest::keyClick(facesBox, Qt::Key_Down);
-          CHECK(form->faces() == ForkFaces::All);
+          CHECK(form->faces() == TextureFaces::All);
           mdl::selectNodes(map, {wallNode});
-          CHECK(form->faces() == ForkFaces::All);
+          CHECK(form->faces() == TextureFaces::All);
         }
 
         SECTION("changes the selected faces")
         {
           mdl::selectNodes(map, {wallNode});
-          REQUIRE(form->faces() == ForkFaces::Selected);
+          REQUIRE(form->faces() == TextureFaces::Selected);
 
           QTest::keyClick(nameEdit, Qt::Key_Return);
           CHECK(mdl::facesWithMaterial(map, "wall").size() == 6);
@@ -314,7 +394,7 @@ TEST_CASE("TextureEditor")
         SECTION("changes all faces and shows the copy with the strokes")
         {
           facesBox->setCurrentIndex(facesBox->count() - 1);
-          REQUIRE(form->faces() == ForkFaces::All);
+          REQUIRE(form->faces() == TextureFaces::All);
           button->click();
 
           CHECK(mdl::facesWithMaterial(map, "wall").empty());

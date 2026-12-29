@@ -72,7 +72,6 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FlagsPopupEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FlashSelectionAnimation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FlyModeHelper.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/ForkTextureForm.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FormWithSectionsLayout.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FourPaneMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GameDialog.cpp
@@ -121,6 +120,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MousePreferencePane.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MultiCompletionLineEdit.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MultiPaneMapView.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/NewTextureForm.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ObjExportDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/OnePaneMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintCanvas.cpp
@@ -265,7 +265,6 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FlagsPopupEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FlashSelectionAnimation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FlyModeHelper.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ForkTextureForm.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FormWithSectionsLayout.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FourPaneMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/GameDialog.h
@@ -315,6 +314,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MousePreferencePane.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MultiCompletionLineEdit.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MultiPaneMapView.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/NewTextureForm.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ObjExportDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/OnePaneMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintCanvas.h

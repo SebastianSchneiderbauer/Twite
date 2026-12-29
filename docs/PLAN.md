@@ -235,7 +235,7 @@ The files come first, without any user interface, because a mistake here could d
   - Unsaved strokes move to the copy with their undo history, and the original returns to its file.
   - The shipped profiles for Quake, Hexen 2 and Half-Life load no image files at all, so Fork refuses there and says why. Forks from a WAD work in profiles that list `.png` or `.tga` as well. The other games need the WAD writer or one for their own format.
   - A fork of a Quake 3 shader material copies only the image that the editor shows, not the shader.
-- [ ] **New.** Create a blank texture with a chosen size.
+- [x] **New.** Create a blank texture with a chosen size, 64 × 64 by default, and offer to assign it to the selected faces. It’s an opaque grey, because a transparent texture could not be seen on the wall.
 - [ ] **Proof.** Fork a texture and see it in the folder, on the wall and in the target engine without leaving the app.
 
 ### Notes on paint sessions

@@ -377,6 +377,9 @@ public:
 
   bool canForkTexture() const;
   void forkTexture();
+
+  /** Shows the texture editor if necessary. */
+  void newTexture();
   bool textureEditorVisible() const;
 
   void toggleInspector();

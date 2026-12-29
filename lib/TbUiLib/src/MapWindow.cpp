@@ -2235,6 +2235,15 @@ void MapWindow::forkTexture()
   m_textureEditor->startFork();
 }
 
+void MapWindow::newTexture()
+{
+  if (m_textureEditor->isHidden())
+  {
+    toggleTextureEditor();
+  }
+  m_textureEditor->startNew();
+}
+
 void MapWindow::toggleTextureEditor()
 {
   if (!m_textureEditor->isHidden())
