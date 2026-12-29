@@ -1,0 +1,246 @@
+# Twite: TrenchBroom with integrated texture editing
+
+29 December 2026 · Sebastian Schneiderbauer
+
+Twite is a TrenchBroom fork with a layered pixel art editor beside the map view, where every brush stroke shows in the 3D view as it happens. The first release works with ordinary image files in a textures folder; WAD support follows in a later update. TrenchBroom already has most of the plumbing. The three real gaps are partial texture uploads, saving textures and the paint tools themselves. New maps use the Valve 220 format by default.
+
+## Name: Twite
+
+**Twite** stands for “TrenchBroom with integrated texture editing”, in the spirit of old technical abbreviations such as WAD. A [twite](https://www.rspb.org.uk/birds-and-wildlife/twite) is also a small brown finch, which gives the project its mascot and icon.
+
+- Write it **Twite** in text and `twite` for the binary, the repository and folders. It rhymes with “white”.
+- Show the long form next to the name in the README, the About dialog and the repository description.
+- The name is free on npm, PyPI and crates.io. A few small GitHub projects, mostly old Twitter tools, share it. Trademark registers and domains are unchecked.
+
+## License: GPLv3 or later
+
+Forking, renaming and even selling the result are all allowed. TrenchBroom ships the [GPLv3 text](https://github.com/TrenchBroom/TrenchBroom/blob/master/LICENSE.txt), and its source headers add “or any later version”. This is a reading of the license, not legal advice.
+
+- **The fork stays GPLv3 or later.** Anyone who gets a binary must be able to get the matching source.
+- **Copyright notices stay.** Keep the existing headers, mark changed files as modified, and credit Kristian Duske and the contributors in the About dialog.
+- **MIT, zlib and Apache 2.0 code can go in.** So can GPLv3 and “GPLv2 or later” code.
+- **“GPLv2 only” code cannot.** The FSF’s [compatibility matrix](https://gplv3.fsf.org/dd3-faq) rules out copying it into a GPLv3 project. That affects most of LibreSprite.
+- **Aseprite’s code is off limits.** It moved from the GPL to a [proprietary EULA](https://github.com/aseprite/aseprite/blob/main/EULA.txt) in 2016.
+- **Game textures are not covered.** Quake’s own textures belong to id Software, so forks of them should not ship with the app.
+
+## What the texture editor does
+
+The editor opens as a resizable pane between the map view and the inspector. Right-click a texture in the browser, or a face in the map, and choose one of three actions.
+
+| Action | Result | Default safeguard |
+| --- | --- | --- |
+| **Modify** | Same name, so every face using it changes | Backs up the file first; textures inside game packages are read-only and offer Fork instead |
+| **Fork** | Copy under a new name | Asks whether to reassign the selected faces, all faces in the map, or none |
+| **New** | Blank or from an imported image | Suggests sizes such as 64×64 or 128×128, but accepts any |
+
+**First release**
+
+- Pencil, eraser, line, rectangle, flood fill, eyedropper, select and move
+- Pixel-perfect strokes, mirror symmetry, and wrap-around drawing for seamless tiles
+- Layers with visibility, opacity, reorder and merge
+- Palette panel with saved palettes and an optional colour limit for a retro look
+- Import by file dialog, drag and drop or paste, with resize, crop, palette matching and optional dithering
+- Tiled 3×3 preview, pixel grid, and undo per texture
+
+**Later**
+
+- Painting directly on faces in the 3D view, then WAD2 and WAD3 support
+- Shade ramps, dither brushes, gradient fill, blend modes and custom brushes
+- Animated Quake textures (`+0name`, `+1name`) with frame playback
+- Opening Aseprite files with their layers
+
+**Not planned:** normal maps, PBR channels, smart materials or a node graph. Those are what Substance Painter is for, and classic Quake textures use none of them.
+
+## Architecture: how live updates work
+
+Live painting needs one small new path through the existing resource system, not a second renderer. This comes from reading upstream commit `8a938d8` (27 December 2026); the app itself has not been built yet.
+
+```mermaid
+flowchart LR
+  subgraph live["During the stroke"]
+    pane["Texture editor pane (new)<br/>Qt widget in TbUiLib"] --> paint["Paint document (new)<br/>TbPaintLib: layers and undo"]
+    paint --> flat["Flatten changed area (new)<br/>merge layers, palette, mips"]
+    flat --> patch["Pixel patch on Texture (new)<br/>texSubImage2D, same texture ID"]
+    patch --> rm["ResourceManager (existing)<br/>20 ms timer uploads patches"]
+    rm --> views["3D, 2D, UV and browser views (existing)<br/>redraw, geometry left alone"]
+  end
+  subgraph save["On save"]
+    sv["Save (new)<br/>layers to .ora, pixels flattened"] --> wr["Format writers (new)<br/>PNG first, WAD later"]
+    wr --> re["Asset reload (existing)<br/>only what changed on disk"]
+  end
+  pane --> sv
+```
+
+What the source shows, and what the fork has to add:
+
+- **Layout is easy.** `MapWindow` is a horizontal splitter with the map view and the inspector. The editor becomes a third widget in it, and its size is saved like the others.
+- **Textures upload whole, once.** `Texture::upload` creates a new GL texture and drops the pixel data. There is no partial upload in the `Gl` interface, so `texSubImage2D` goes into `Gl`, `GlQt`, `GlDebug` and `MockGl`.
+- **Finished textures are never revisited.** `Resource::needsProcessing` returns false once a texture is ready. It must also return true while a pixel patch is waiting.
+- **Notifications are too heavy for strokes.** `MapRenderer::resourcesWereProcessed` invalidates every face using the material. A pixels-only notification should just redraw; a size change still takes the full route.
+- **Reload replaces `Material` objects.** The editor must refer to textures by name and reapply unsaved strokes after a reload, never hold a `Material*`.
+- **Two undo histories.** Map edits and texture edits stay separate, and the focused pane decides what Ctrl+Z does.
+
+The canvas can be a plain `QPainter` widget. Classic textures are small enough that it needs no GPU code.
+
+## Formats and saving
+
+**Valve 220 is the default map format.** The first entry under `fileformats` in each game’s `GameConfig.cfg` is the default. Quake, Half-Life and the Quake 3 style games already list a Valve variant first. Generic, Hexen 2 and the Quake 2 style games list another format first, so the fork reorders those.
+
+Valve 220 stores the texture axes per face, but scale and offset are still counted in texels. Doubling a texture’s resolution would therefore double its size on the wall. When a fork or resize changes the resolution, the editor offers to keep the world size:
+
+- new scale = old scale × old size ÷ new size
+- new offset = old offset × new size ÷ old size
+
+That rewrite is a normal map edit, so it is undoable.
+
+| Target | Colours | Rules the editor enforces | When |
+| --- | --- | --- | --- |
+| PNG, TGA in a textures folder (Generic, Quake 3) | Full RGBA | None | First release, using the FreeImage library TrenchBroom already includes |
+| WAD2 (Quake, Hexen 2) | Shared 256-colour game palette | Size in multiples of 16, 4 mip levels, names up to 15 characters | Later update |
+| WAD3 (Half-Life) | Own 256-colour palette per texture | Same as WAD2 | Later update |
+| WAL (Quake 2) | Shared palette | Keep surface flags and animation name | After WAD |
+
+The paint engine does not know where a texture is stored. Each format is a separate writer behind one interface, so adding WADs later leaves the editor itself unchanged. Existing WADs still load and display from day one, because TrenchBroom reads them already; they just cannot be edited in place, only forked to PNG where the game supports it.
+
+**Two Quake palette rules apply once WAD support arrives.** Indices [224 to 255 are fullbright](https://quakewiki.org/wiki/palette.lmp), so they glow in the dark. Import must not map ordinary colours onto them unless asked. Index 255 is the transparent colour in textures whose name starts with `{`.
+
+**Three places a texture lives**
+
+1. **Source file:** an OpenRaster `.ora` per texture, with all layers, kept in a `textures_src` folder. It is a zip of PNGs plus XML, which Krita and GIMP open. TrenchBroom already bundles a zip and an XML library.
+2. **Game texture:** the flattened PNG in the textures folder, which the map and the engine use. Forks and new textures are simply new files there.
+3. **Project WAD, later:** the same textures packed into `<mapname>_textures.wad` and added to the map’s `wad` property.
+
+## Open source projects to build on
+
+**Use LibreSprite’s `doc` and `render` modules as the paint engine, and write the interface fresh in Qt.** LibreSprite as a whole is GPLv2 only, which a GPLv3 fork cannot absorb. But every source file in those two modules carries an MIT header: about 18,000 lines, inherited from Aseprite before its license change. They cover layers, palettes, blending, flood fill, line and shape drawing, pixel-art rotation, colour matching and dithering.
+
+This was tested, not just read. The two modules and their helpers were compiled outside LibreSprite with a small hand-written config header. A test program then blended two layers correctly and converted the result to a 256-colour palette. Flattening a 64×64 texture took about 0.02 ms.
+
+| Project | License | Stack | Verdict |
+| --- | --- | --- | --- |
+| [LibreSprite](https://github.com/LibreSprite/LibreSprite) `doc`, `render` | MIT | C++ | **Reuse** as the paint engine |
+| LibreSprite `app`, `filters` | GPLv2 only | C++ | Do not copy |
+| [Slate](https://github.com/mitchcurtis/slate) | GPLv3 or later | C++, Qt Quick | **Borrow** tool and undo logic; its canvas is tied to QML, TrenchBroom uses Qt Widgets |
+| [SLADE](https://github.com/sirjuddington/SLADE) | GPLv2 or later | C++ | **Borrow** WAD2 and WAD3 handling, for the later update |
+| [qpakman](https://github.com/bunder/qpakman) | GPLv2 or later | C++ | **Borrow** mip and fullbright conversion, for the later update |
+| [cute\_aseprite](https://github.com/RandyGaul/cute_headers) | zlib or public domain | C header | **Reuse** later to open Aseprite files |
+| [Pixelorama](https://github.com/Orama-Interactive/Pixelorama) | MIT | Godot, GDScript | Study for tool design; wrong language to embed |
+| [Blockbench](https://github.com/JannisX11/blockbench) | GPLv3 | JavaScript | Study for painting on 3D faces |
+| [PixiEditor](https://github.com/PixiEditor/PixiEditor) | LGPLv3 | C# | Skip, wrong stack |
+| [Aseprite](https://github.com/aseprite/aseprite) | Proprietary EULA | C++ | Do not copy |
+
+[qthon](https://tunalad.github.io/projects/qthon) is the closest existing workflow: edit the WAD in a separate app, save, then reload it in TrenchBroom. Removing that round trip is the reason for this fork.
+
+## Milestones
+
+The live preview comes before the drawing tools, because it is the riskiest part and the reason the fork exists. Each milestone ends in something that can be demonstrated.
+
+1. **Fork and rename.** Build upstream unchanged with Qt 6.10, then change the name, icon, settings folder and update check, and make Valve 220 the default.
+   - Done when: the renamed app builds on Linux, macOS and Windows, runs beside TrenchBroom without sharing settings, and creates new maps in Valve 220.
+2. **Live pixel path.** Add partial uploads, pending patches and the pixels-only notification, driven by a debug button that scribbles on a texture.
+   - Done when: the scribble shows in the 3D, 2D and UV views within one 20 ms timer tick, with no geometry rebuild.
+3. **Editor pane.** Bring in the paint engine and add the split view with pencil, eraser, eyedropper, fill, palette and undo.
+   - Done when: dragging the pencil updates the wall during the stroke, and unsaved strokes survive an asset reload.
+4. **Saving to the textures folder.** Add PNG export and `.ora` sources behind a format-neutral writer interface, then Modify, Fork and New.
+   - Done when: a forked texture appears in the folder, on the wall and in the target engine without leaving the app.
+5. **Import and layers.** Add the import dialog, palette matching, dithering, layer panel, symmetry, wrap-around drawing and tiled preview.
+   - Done when: a photo can become a tiling pixel art texture without leaving the app. **This is the first public release, without WAD support.**
+6. **Paint on faces.** Turn a click in the 3D view into a texture pixel. Face picking and UV calculation already exist, so this mostly connects them.
+   - Done when: strokes in the 3D view land on the right pixel on rotated and scaled Valve 220 faces.
+7. **WAD support.** Add the WAD2 and WAD3 writers, game palettes and the fullbright rules.
+   - Done when: a WAD written by the app reads back identically, a Quake map using it compiles, and the texture looks right in the game.
+8. **Extras.** Animated textures, Aseprite import, WAL files and shade ramps.
+
+## Hand-off to Claude Code
+
+Milestones 1 and 2 are broken down below and ready to start. Plan each later milestone in the repository when it is reached, because the code will have changed by then.
+
+### Repository setup
+
+Create `twite` on GitHub as an **empty public repository**, without a README, license or .gitignore. A plain repository is safer than GitHub’s Fork button: in a fork, new pull requests target TrenchBroom by default.
+
+Before pushing, turn off Actions under Settings → Actions → General. Upstream’s workflows expect signing keys and start on every pushed tag. Then run:
+
+```bash
+git clone https://github.com/TrenchBroom/TrenchBroom.git twite
+cd twite
+git remote rename origin upstream
+git remote set-url --push upstream DISABLED
+git remote add origin https://github.com/<your-name>/twite.git
+git switch -c main 8a938d8
+git push -u origin main
+git push origin v2026.3-RC1
+```
+
+The clone must be complete, not shallow, and the tag must be there: the build reads its version number from `git describe`. Commit `8a938d8` is the version this plan was written against. It is on upstream's master, 82 commits after 2026.3-RC1; later release tags sit on separate release branches.
+
+Save this plan in the repository as `docs/PLAN.md`.
+
+### Working rules
+
+- Follow upstream’s `AGENTS.md` for build, tests, code style and commit prefixes. Add a `CLAUDE.md` that points to it and to `docs/PLAN.md`.
+- **Rename what users see, not the code.** Keep the `tb` namespace, the `Tb…Lib` names and the file headers. Renaming them would make every upstream merge conflict.
+- **Never rename the `_tb_` keys** in map files. They store layers and groups, and maps must stay readable in TrenchBroom.
+- Put new code in new files where possible, and keep edits to upstream files small.
+- Never copy from Aseprite or from LibreSprite’s `app` and `filters` folders. Record the source commit and license of everything vendored.
+- Never open issues or pull requests on the TrenchBroom repository without asking first.
+
+### Milestone 1: fork and rename
+
+- [ ] **Baseline.** Build the `TrenchBroom` target unchanged with Qt 6.10, and with GCC 13 or later on Linux. Run all tests and note any that already fail.
+- [ ] **CI.** Remove `pr-bot`, `cherry-pick`, `pr-build-feedback` and `clean-commit`. Strip signing, notarization and manual deployment from the three platform workflows, switch the branch from `master` to `main`, then turn Actions back on.
+- [ ] **App identity.** Change the name and domain in `app/TrenchBroom/src/Main.cpp`, and the output name in `app/TrenchBroom/CMakeLists.txt`. Update the desktop, plist and Windows resource files. Use a placeholder icon for now.
+- [ ] **Settings folder.** In `SystemPaths.cpp`, change `.TrenchBroom` to `.twite`, plus the log file name and the shared data folder.
+- [ ] **Visible text.** Update `AppInfoPanel.cpp`, `AboutDialog.cpp`, `ActionManager.cpp` and `CrashDialog.cpp`. The About dialog credits Kristian Duske and the TrenchBroom contributors and links to both repositories.
+- [ ] **Crash reports.** `CrashDialog.cpp` opens a new issue on TrenchBroom’s tracker. Point it at the Twite repository.
+- [ ] **Updater.** Make `shouldEnableUpdating` in `UpdateConfig.cpp` return false.
+- [ ] **Valve 220 default.** Reorder `fileformats` in the Generic, Hexen 2 and Quake 2 style game configs.
+
+### Milestone 2: live pixel path
+
+- [ ] **Partial upload call.** Add `texSubImage2D` to `Gl`, `GlQt`, `GlDebug` and `MockGl`, with a case in `tst_MockGl.cpp`.
+- [ ] **Pixel patches.** Let a ready `Texture` queue a changed rectangle per mip level and upload it into the existing texture ID. Cover it in `tst_Texture.cpp`, including several patches queued before one upload.
+- [ ] **Processing.** Make `Resource::needsProcessing` return true while a patch waits. `Resource::process` only reports a change when the state type changes, so a patch needs its own result.
+- [ ] **Light notification.** Add a pixels-changed notifier to `ResourceManager` beside `resourcesWereProcessedNotifier`. `RenderView` listens and redraws; `MapRenderer` does not, so no geometry is rebuilt. Cover it in `tst_ResourceManager.cpp`.
+- [ ] **Proof.** Add a debug menu action that scribbles on the selected face’s texture, and check the 3D, 2D, UV and browser views.
+
+### Notes for milestone 3
+
+The paint engine test used LibreSprite commit `a5a7ca8`. Vendor `src/doc`, `src/render`, `src/gfx`, `src/fixmath` and the needed parts of `src/base`, plus its `observable` library. What the test build needed:
+
+- a hand-written `base/config.h` in place of the CMake-generated one
+- the pixman and zlib libraries
+- an extra `#include <cmath>` for `resize_image.cpp`
+- leaving out `conversion_she.cpp`, which belongs to LibreSprite’s own window system
+
+A thin `TbPaintLib` should wrap this code, so no other library includes LibreSprite headers directly.
+
+## Risks
+
+| Risk | What to do about it |
+| --- | --- |
+| Upstream moves fast and the fork falls behind | Put new code in its own library, keep edits to existing files small, and merge upstream's master around each TrenchBroom release |
+| The built-in updater offers TrenchBroom releases and could replace the fork | Disable it in milestone 1 until Twite has its own releases; the repository name is hardcoded in `UpdateConfig.cpp` |
+| Modify damages a texture other maps use | Backup, swap in the finished file, and warn when the file is outside the project |
+| Imported images look poor in a small palette | Preview before import, optional dithering, and full colour as the default |
+| The editor grows into a full Aseprite | Hold the first release to the listed tools; file exchange covers the rest |
+
+Partial texture uploads, and later the WAD writer, could also be useful upstream. TrenchBroom’s [contribution guide](https://github.com/TrenchBroom/TrenchBroom/blob/master/CONTRIBUTING.md) asks for an issue before any pull request, and every accepted change shrinks the fork.
+
+## Open decisions
+
+None of these blocks milestones 1 to 3.
+
+- [ ] Which engine are the maps for? Needed for milestone 4. Until then, test with the Generic game config and PNG textures.
+- [ ] Is `.ora` the right source format, or would saving Aseprite files matter more? The plan uses `.ora` unless this changes.
+- [ ] Are the trademark and domain checks for Twite done? Needed before the first public release.
+
+## Sources
+
+Licenses and code were checked in the repositories themselves on 29 December 2026.
+
+- [TrenchBroom source](https://github.com/TrenchBroom/TrenchBroom), commit `8a938d8`
+- [GPLv3 compatibility matrix, FSF](https://gplv3.fsf.org/dd3-faq), a 2007 draft-era version
+- [Miptex format, Valve Developer Community](https://developer.valvesoftware.com/wiki/Miptex)
+- [Quake palette, Quake Wiki](https://quakewiki.org/wiki/palette.lmp)
+- [qthon project page](https://tunalad.github.io/projects/qthon)
