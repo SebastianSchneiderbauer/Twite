@@ -214,6 +214,18 @@ PaintRect PaintDocument::cancelStroke()
   return stroke.changed;
 }
 
+bool PaintDocument::isModified() const
+{
+  return strokeActive() || m_savedPosition != m_position;
+}
+
+void PaintDocument::markAsSaved()
+{
+  contract_pre(!strokeActive());
+
+  m_savedPosition = m_position;
+}
+
 bool PaintDocument::canUndo() const
 {
   return !strokeActive() && m_position > 0;
@@ -286,6 +298,11 @@ PaintRect PaintDocument::changeLayers(std::vector<PaintLayer> layers)
 
 void PaintDocument::addStep(Step step)
 {
+  if (m_savedPosition && *m_savedPosition > m_position)
+  {
+    m_savedPosition = std::nullopt;
+  }
+
   m_steps.erase(m_steps.begin() + std::ptrdiff_t(m_position), m_steps.end());
   m_steps.push_back(std::move(step));
   m_position = m_steps.size();

@@ -98,6 +98,9 @@ private:
   std::vector<Step> m_steps;
   size_t m_position = 0;
 
+  // The position at which the document was last saved, or nothing if that state is gone
+  std::optional<size_t> m_savedPosition = 0;
+
   std::optional<Stroke> m_stroke;
 
 public:
@@ -140,6 +143,15 @@ public:
 
   /** Restores the pixels from before the stroke. */
   PaintRect cancelStroke();
+
+  /**
+   * Whether the document differs from its saved state. A new document counts as saved,
+   * and undoing or redoing back to the saved state makes the document unmodified again.
+   */
+  bool isModified() const;
+
+  /** Must not be called during a stroke. */
+  void markAsSaved();
 
   bool canUndo() const;
   bool canRedo() const;

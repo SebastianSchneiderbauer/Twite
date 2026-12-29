@@ -222,6 +222,40 @@ TEST_CASE("PaintDocument")
     CHECK(document.flatten(bounds) == filled(4, 2, Blue).pixels(bounds));
   }
 
+  SECTION("isModified")
+  {
+    CHECK(!document.isModified());
+
+    document.beginStroke(0);
+    CHECK(document.isModified());
+    document.cancelStroke();
+    CHECK(!document.isModified());
+
+    fill(document, 0, {0, 0, 1, 1}, Red);
+    CHECK(document.isModified());
+
+    document.markAsSaved();
+    CHECK(!document.isModified());
+    CHECK(document.canUndo());
+
+    document.undo();
+    CHECK(document.isModified());
+
+    SECTION("returning to the saved state")
+    {
+      document.redo();
+      CHECK(!document.isModified());
+    }
+
+    SECTION("the saved state was discarded")
+    {
+      fill(document, 0, {1, 0, 1, 1}, Red);
+      CHECK(document.isModified());
+      document.undo();
+      CHECK(document.isModified());
+    }
+  }
+
   SECTION("undo and redo across a removed layer")
   {
     document.addLayer(1, "A");
