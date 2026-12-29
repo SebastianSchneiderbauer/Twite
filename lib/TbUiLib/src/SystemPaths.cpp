@@ -43,7 +43,7 @@ namespace
 
 std::filesystem::path appImageDirectory()
 {
-  return appDirectory() / ".." / "share" / "TrenchBroom";
+  return appDirectory() / ".." / "share" / "Twite";
 }
 
 } // namespace

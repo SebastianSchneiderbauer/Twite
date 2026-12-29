@@ -112,6 +112,8 @@ get_build_platform(APP_PLATFORM_NAME)
 
 # Create the executable target and link with libraries
 add_executable(TrenchBroom WIN32 MACOSX_BUNDLE)
+# Users see Twite, but the target keeps its name so that upstream merges stay simple.
+set_target_properties(TrenchBroom PROPERTIES OUTPUT_NAME "Twite")
 target_sources(TrenchBroom PRIVATE ${APP_SOURCE} ${INDEX_OUTPUT_PATH} ${DOC_MANUAL_TARGET_FILES_ABSOLUTE} ${DOC_MANUAL_SHORTCUTS_JS_TARGET_ABSOLUTE} ${DOC_MANUAL_TARGET_IMAGE_FILES_ABSOLUTE})
 
 if(WIN32 AND COMPILER_IS_MSVC)
@@ -154,7 +156,7 @@ set_target_properties(TrenchBroom PROPERTIES AUTORCC TRUE)
 if(APPLE)
     # Configure variables that are substituted into the plist
     # Set CFBundleName, which controls the application menu label
-    set_target_properties(TrenchBroom PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "TrenchBroom")
+    set_target_properties(TrenchBroom PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Twite")
     # Set CFBundleShortVersionString to "2.0.0". This is displayed in the Finder and Spotlight.
     set_target_properties(TrenchBroom PROPERTIES MACOSX_BUNDLE_SHORT_VERSION_STRING "${CPACK_PACKAGE_VERSION}")
     # Set CFBundleVersion to the git describe output. Apple docs say it should be "three non-negative, period-separated integers with the first integer being greater than zero"
@@ -244,12 +246,12 @@ endif()
 
 # Generate a small stripped PDB for release builds so we get stack traces with symbols
 if(COMPILER_IS_MSVC)
-    set_target_properties(TrenchBroom PROPERTIES LINK_FLAGS_RELEASE "/DEBUG /PDBSTRIPPED:app/TrenchBroom/TrenchBroom-stripped.pdb /PDBALTPATH:TrenchBroom-stripped.pdb")
+    set_target_properties(TrenchBroom PROPERTIES LINK_FLAGS_RELEASE "/DEBUG /PDBSTRIPPED:app/TrenchBroom/Twite-stripped.pdb /PDBALTPATH:Twite-stripped.pdb")
 endif()
 
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux|FreeBSD")
     # Make executable name conventional lowercase on linux
-    string(TOLOWER TrenchBroom APP_TARGET_NAME_LOWER)
+    string(TOLOWER Twite APP_TARGET_NAME_LOWER)
     set_target_properties(TrenchBroom PROPERTIES OUTPUT_NAME ${APP_TARGET_NAME_LOWER})
 endif()
 
@@ -339,10 +341,10 @@ if(APPLE AND CMAKE_OSX_ARCHITECTURES)
 else()
     set(APP_PACKAGE_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
 endif()
-set(APP_PACKAGE_FILE_NAME "TrenchBroom-${APP_PLATFORM_NAME}-${APP_PACKAGE_ARCH}-${GIT_DESCRIBE}-${CMAKE_BUILD_TYPE}")
+set(APP_PACKAGE_FILE_NAME "Twite-${APP_PLATFORM_NAME}-${APP_PACKAGE_ARCH}-${GIT_DESCRIBE}-${CMAKE_BUILD_TYPE}")
 set(CPACK_PACKAGE_FILE_NAME ${APP_PACKAGE_FILE_NAME})
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "TrenchBroom Level Editor")
-set(CPACK_PACKAGE_VENDOR "TrenchBroom")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Twite Level Editor")
+set(CPACK_PACKAGE_VENDOR "Twite")
 # We want stack trace symbols even in our release builds, so don't strip.
 set(CPACK_STRIP_FILES FALSE)
 
@@ -351,11 +353,11 @@ if(WIN32)
     # Copy PDB files (msvc debug symbols)
     if(COMPILER_IS_MSVC)
         install(FILES
-            "$<TARGET_FILE_DIR:TrenchBroom>/TrenchBroom.pdb"
+            "$<TARGET_FILE_DIR:TrenchBroom>/Twite.pdb"
             DESTINATION . COMPONENT TrenchBroom
             CONFIGURATIONS Debug RelWithDebInfo)
         install(FILES
-            "$<TARGET_FILE_DIR:TrenchBroom>/TrenchBroom-stripped.pdb"
+            "$<TARGET_FILE_DIR:TrenchBroom>/Twite-stripped.pdb"
             DESTINATION . COMPONENT TrenchBroom
             CONFIGURATIONS Release)
     endif()
@@ -460,11 +462,11 @@ elseif(APPLE)
 elseif(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 
-    set(LINUX_RESOURCE_LOCATION "share/TrenchBroom")
+    set(LINUX_RESOURCE_LOCATION "share/Twite")
     set(LINUX_TARGET_RESOURCE_DIRECTORY ${CPACK_PACKAGING_INSTALL_PREFIX}/${LINUX_RESOURCE_LOCATION})
 
     # add mime type definitions
-    install(FILES "${TB_RESOURCE_DIR}/linux/trenchbroom.xml" DESTINATION "share/mime/packages/" COMPONENT TrenchBroom)
+    install(FILES "${TB_RESOURCE_DIR}/linux/twite.xml" DESTINATION "share/mime/packages/" COMPONENT TrenchBroom)
 
     # configure install scripts
     configure_file(${TB_RESOURCE_DIR}/linux/postinst ${CMAKE_CURRENT_BINARY_DIR}/linux/postinst @ONLY)

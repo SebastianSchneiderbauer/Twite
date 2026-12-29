@@ -51,9 +51,9 @@ int main(int argc, char** argv)
   kd::set_contract_violation_handler(contractViolated);
 
   // Needs to be set for the QSettings instance used by RecentDocuments
-  QApplication::setApplicationName("TrenchBroom");
+  QApplication::setApplicationName("Twite");
   QApplication::setOrganizationName("");
-  QApplication::setOrganizationDomain("io.github.trenchbroom");
+  QApplication::setOrganizationDomain("io.github.sebastianschneiderbauer");
 
   tb::PreferenceManager::createInstance(
     std::make_unique<tb::TestPreferenceStore>(), K(saveInstantly));

@@ -65,10 +65,10 @@ cpack || exit 1
 ./app/TrenchBroom/generate_checksum.sh || exit 1
 
 echo "Deployment target (minos):"
-otool -l ./app/TrenchBroom/TrenchBroom.app/Contents/MacOS/TrenchBroom | grep minos
+otool -l ./app/TrenchBroom/Twite.app/Contents/MacOS/Twite | grep minos
 
 echo "Shared libraries used:"
-otool -L ./app/TrenchBroom/TrenchBroom.app/Contents/MacOS/TrenchBroom
+otool -L ./app/TrenchBroom/Twite.app/Contents/MacOS/Twite
 
 echo "Binary type:"
-file ./app/TrenchBroom/TrenchBroom.app/Contents/MacOS/TrenchBroom
+file ./app/TrenchBroom/Twite.app/Contents/MacOS/Twite

@@ -82,7 +82,7 @@ ctest --test-dir "$BUILD_DIR" --output-on-failure -j || exit 1
 
 if [[ $TB_BUILD_TYPE == "Release" ]] ; then
   cd "$BUILD_DIR"
-  ldd --verbose ./app/TrenchBroom/trenchbroom
+  ldd --verbose ./app/TrenchBroom/twite
 
   cpack || exit 1
   ./app/TrenchBroom/generate_checksum.sh
