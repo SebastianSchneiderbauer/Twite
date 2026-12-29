@@ -28,6 +28,8 @@
 
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <utility>
+
 namespace tb::gl
 {
 
@@ -58,6 +60,16 @@ auto makeTextureLoadedState(
   return TextureLoadedState{std::move(buffers)};
 }
 
+void setUnpackParameters(Gl& gl)
+{
+  gl.pixelStorei(GL_UNPACK_SWAP_BYTES, false);
+  gl.pixelStorei(GL_UNPACK_LSB_FIRST, false);
+  gl.pixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  gl.pixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  gl.pixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+  gl.pixelStorei(GL_UNPACK_ALIGNMENT, 1);
+}
+
 auto uploadTexture(
   Gl& gl,
   const GLenum format,
@@ -72,12 +84,7 @@ auto uploadTexture(
   auto textureId = GLuint(0);
   gl.genTextures(1, &textureId);
 
-  gl.pixelStorei(GL_UNPACK_SWAP_BYTES, false);
-  gl.pixelStorei(GL_UNPACK_LSB_FIRST, false);
-  gl.pixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  gl.pixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-  gl.pixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-  gl.pixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  setUnpackParameters(gl);
 
   gl.bindTexture(GL_TEXTURE_2D, textureId);
   gl.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -97,7 +104,7 @@ auto uploadTexture(
   }
 
   // Upload only the first mipmap for masked textures.
-  const auto mipmapsToUpload = disableMipMaps ? 1u : buffers.size();
+  const auto mipmapsToUpload = disableMipMaps ? size_t(1) : buffers.size();
 
   for (size_t j = 0; j < mipmapsToUpload; ++j)
   {
@@ -133,7 +140,7 @@ auto uploadTexture(
     }
   }
 
-  return std::tuple{textureId, useMipmap};
+  return TextureReadyState{textureId, useMipmap, mipmapsToUpload};
 }
 
 void dropTexture(Gl& gl, GLuint textureId)
@@ -170,6 +177,8 @@ kdl_reflect_impl(Q2EmbeddedDefaults);
 kdl_reflect_impl(TextureLoadedState);
 kdl_reflect_impl(TextureReadyState);
 kdl_reflect_impl(TextureDroppedState);
+
+kdl_reflect_impl(TexturePatch);
 
 kdl_reflect_impl(Texture);
 
@@ -292,9 +301,8 @@ void Texture::upload(Gl& gl)
         // Skip mipmaps and force GL_NEAREST filtering for a hard alpha cutout, to
         // avoid it blurring into a semi-transparent fringe.
         const auto disableMipMaps = m_alphaDomain == img::ImageAlphaDomain::Binary;
-        const auto [textureId, useMipmap] = uploadTexture(
+        return uploadTexture(
           gl, m_format, disableMipMaps, textureLoadedState.buffers, m_width, m_height);
-        return TextureReadyState{textureId, useMipmap};
       },
       [](TextureReadyState textureReadyState) -> TextureState {
         return textureReadyState;
@@ -307,6 +315,7 @@ void Texture::upload(Gl& gl)
 
 void Texture::drop(Gl& gl)
 {
+  m_pendingPatches.clear();
   m_state = std::visit(
     kdl::overload(
       [&](const TextureLoadedState&) { return TextureDroppedState{}; },
@@ -316,6 +325,65 @@ void Texture::drop(Gl& gl)
       },
       [](TextureDroppedState textureDroppedState) { return textureDroppedState; }),
     std::move(m_state));
+}
+
+void Texture::queuePatch(TexturePatch patch)
+{
+  contract_pre(!isCompressedFormat(m_format));
+  contract_pre(patch.width > 0);
+  contract_pre(patch.height > 0);
+
+  [[maybe_unused]] const auto mipSize = sizeAtMipLevel(m_width, m_height, patch.mipLevel);
+  contract_pre(patch.x + patch.width <= mipSize.x());
+  contract_pre(patch.y + patch.height <= mipSize.y());
+  contract_pre(
+    patch.buffer.size() >= bytesPerPixelForFormat(m_format) * patch.width * patch.height);
+
+  if (!std::holds_alternative<TextureDroppedState>(m_state))
+  {
+    m_pendingPatches.push_back(std::move(patch));
+  }
+}
+
+bool Texture::needsPatching() const
+{
+  return isReady() && !m_pendingPatches.empty();
+}
+
+bool Texture::uploadPatches(Gl& gl)
+{
+  if (!needsPatching())
+  {
+    return false;
+  }
+
+  const auto& readyState = std::get<TextureReadyState>(m_state);
+  const auto patches = std::exchange(m_pendingPatches, {});
+
+  setUnpackParameters(gl);
+  gl.bindTexture(GL_TEXTURE_2D, readyState.textureId);
+
+  auto changed = false;
+  for (const auto& patch : patches)
+  {
+    if (patch.mipLevel < readyState.uploadedMipLevels)
+    {
+      gl.texSubImage2D(
+        GL_TEXTURE_2D,
+        GLint(patch.mipLevel),
+        GLint(patch.x),
+        GLint(patch.y),
+        GLsizei(patch.width),
+        GLsizei(patch.height),
+        m_format,
+        GL_UNSIGNED_BYTE,
+        reinterpret_cast<const GLvoid*>(patch.buffer.data()));
+      changed = true;
+    }
+  }
+
+  gl.bindTexture(GL_TEXTURE_2D, 0);
+  return changed;
 }
 
 const std::vector<TextureBuffer>& Texture::buffersIfLoaded() const

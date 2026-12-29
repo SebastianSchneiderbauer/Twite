@@ -21,6 +21,9 @@
 #include "gl/TestUtils.h"
 #include "gl/Texture.h"
 
+#include "kd/reflection_impl.h"
+
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -32,6 +35,34 @@ namespace
 {
 
 using TexParam = std::pair<GLenum, GLint>;
+
+struct SubImageCall
+{
+  GLuint textureId;
+  GLint mipLevel;
+  GLint x;
+  GLint y;
+  GLsizei width;
+  GLsizei height;
+  GLenum format;
+  std::vector<unsigned char> pixels;
+
+  kdl_reflect_inline(
+    SubImageCall, textureId, mipLevel, x, y, width, height, format, pixels);
+};
+
+TexturePatch makePatch(
+  const size_t mipLevel,
+  const size_t x,
+  const size_t y,
+  const size_t width,
+  const size_t height,
+  const unsigned char value)
+{
+  auto buffer = TextureBuffer{width * height * 4};
+  std::fill_n(buffer.data(), buffer.size(), value);
+  return {mipLevel, x, y, width, height, std::move(buffer)};
+}
 
 } // namespace
 
@@ -239,6 +270,132 @@ TEST_CASE("Texture")
     texture.upload(gl);
     CHECK(texture.isReady());
     CHECK(capturedFormat == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT);
+  }
+
+  SECTION("queuePatch, needsPatching and uploadPatches")
+  {
+    auto gl = MockGl{};
+    installTextureUploadSupport(gl);
+
+    auto boundTexture = GLuint{0};
+    gl.onBindTexture = [&](GLenum, const GLuint id) { boundTexture = id; };
+
+    auto calls = std::vector<SubImageCall>{};
+    gl.onTexSubImage2D = [&](
+                           GLenum,
+                           const GLint mipLevel,
+                           const GLint x,
+                           const GLint y,
+                           const GLsizei width,
+                           const GLsizei height,
+                           const GLenum format,
+                           GLenum,
+                           const GLvoid* data) {
+      const auto* bytes = static_cast<const unsigned char*>(data);
+      calls.push_back(
+        {boundTexture,
+         mipLevel,
+         x,
+         y,
+         width,
+         height,
+         format,
+         {bytes, bytes + width * height * 4}});
+    };
+
+    auto mipBuffers = TextureBufferList{};
+    setMipBufferSize(mipBuffers, 2, 4, 4, GL_RGBA);
+
+    auto texture =
+      Texture{4, 4, RgbaF{}, GL_RGBA, NoEmbeddedDefaults{}, std::move(mipBuffers)};
+
+    const auto pixels = [](const size_t count, const unsigned char value) {
+      return std::vector<unsigned char>(count * 4, value);
+    };
+
+    SECTION("without patches, there is nothing to upload")
+    {
+      CHECK(!texture.needsPatching());
+      CHECK(!texture.uploadPatches(gl));
+
+      texture.upload(gl);
+      CHECK(!texture.needsPatching());
+      CHECK(!texture.uploadPatches(gl));
+      CHECK(calls.empty());
+    }
+
+    SECTION("several patches are uploaded in order into the same texture")
+    {
+      texture.upload(gl);
+      const auto textureId = boundTexture;
+      REQUIRE(textureId != 0u);
+
+      texture.queuePatch(makePatch(0, 1, 2, 2, 1, 10));
+      texture.queuePatch(makePatch(1, 0, 1, 1, 1, 20));
+      texture.queuePatch(makePatch(0, 1, 2, 3, 2, 30));
+      CHECK(texture.needsPatching());
+      CHECK(calls.empty());
+
+      CHECK(texture.uploadPatches(gl));
+      CHECK(
+        calls
+        == std::vector<SubImageCall>{
+          {textureId, 0, 1, 2, 2, 1, GL_RGBA, pixels(2, 10)},
+          {textureId, 1, 0, 1, 1, 1, GL_RGBA, pixels(1, 20)},
+          {textureId, 0, 1, 2, 3, 2, GL_RGBA, pixels(6, 30)}});
+      CHECK(boundTexture == 0u);
+
+      CHECK(texture.isReady());
+      CHECK(!texture.needsPatching());
+      CHECK(!texture.uploadPatches(gl));
+      CHECK(calls.size() == 3u);
+
+      texture.activate(gl, GL_NEAREST, GL_NEAREST);
+      CHECK(boundTexture == textureId);
+    }
+
+    SECTION("patches queued before the texture is ready wait for the upload")
+    {
+      texture.queuePatch(makePatch(0, 0, 0, 1, 1, 10));
+      CHECK(!texture.needsPatching());
+      CHECK(!texture.uploadPatches(gl));
+
+      texture.upload(gl);
+      CHECK(texture.needsPatching());
+      CHECK(texture.uploadPatches(gl));
+      CHECK(calls.size() == 1u);
+    }
+
+    SECTION("patches for mip levels that were not uploaded are discarded")
+    {
+      // only the first mip level of a masked texture is uploaded
+      texture.setAlphaDomain(img::ImageAlphaDomain::Binary);
+      texture.upload(gl);
+
+      texture.queuePatch(makePatch(1, 0, 0, 1, 1, 10));
+      CHECK(!texture.uploadPatches(gl));
+      CHECK(!texture.needsPatching());
+
+      texture.queuePatch(makePatch(0, 0, 0, 1, 1, 10));
+      texture.queuePatch(makePatch(1, 0, 0, 1, 1, 10));
+      CHECK(texture.uploadPatches(gl));
+      REQUIRE(calls.size() == 1u);
+      CHECK(calls[0].mipLevel == 0);
+    }
+
+    SECTION("dropping the texture discards its patches")
+    {
+      texture.upload(gl);
+      texture.queuePatch(makePatch(0, 0, 0, 1, 1, 10));
+
+      texture.drop(gl);
+      CHECK(!texture.needsPatching());
+
+      texture.queuePatch(makePatch(0, 0, 0, 1, 1, 10));
+      CHECK(!texture.needsPatching());
+      CHECK(!texture.uploadPatches(gl));
+      CHECK(calls.empty());
+    }
   }
 
   // NOLINTEND(bugprone-use-after-move)

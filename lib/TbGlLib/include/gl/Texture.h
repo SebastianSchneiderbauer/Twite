@@ -62,8 +62,9 @@ struct TextureReadyState
 {
   GLuint textureId;
   bool useMipmap;
+  size_t uploadedMipLevels;
 
-  kdl_reflect_decl(TextureReadyState, textureId, useMipmap);
+  kdl_reflect_decl(TextureReadyState, textureId, useMipmap, uploadedMipLevels);
 };
 
 struct TextureDroppedState
@@ -73,6 +74,24 @@ struct TextureDroppedState
 
 using TextureState =
   std::variant<TextureLoadedState, TextureReadyState, TextureDroppedState>;
+
+/**
+ * New pixels for a rectangle of one mip level of a texture.
+ *
+ * The position and size are in pixels of that mip level. The buffer holds tightly packed
+ * rows in the format of the texture.
+ */
+struct TexturePatch
+{
+  size_t mipLevel;
+  size_t x;
+  size_t y;
+  size_t width;
+  size_t height;
+  TextureBuffer buffer;
+
+  kdl_reflect_decl(TexturePatch, mipLevel, x, y, width, height, buffer);
+};
 
 class Texture
 {
@@ -87,6 +106,7 @@ private:
   EmbeddedDefaults m_embeddedDefaults;
 
   mutable TextureState m_state;
+  std::vector<TexturePatch> m_pendingPatches;
 
   kdl_reflect_decl(
     Texture,
@@ -96,7 +116,8 @@ private:
     m_format,
     m_alphaDomain,
     m_embeddedDefaults,
-    m_state);
+    m_state,
+    m_pendingPatches);
 
 public:
   Texture(
@@ -144,6 +165,28 @@ public:
 
   void upload(Gl& gl);
   void drop(Gl& gl);
+
+  /**
+   * Queues new pixels for a part of this texture. They become visible once the pending
+   * patches are uploaded. Patches are applied in the order in which they were queued.
+   *
+   * The texture must not be compressed, and the patch must lie within its mip level.
+   */
+  void queuePatch(TexturePatch patch);
+
+  /**
+   * Indicates whether there are patches that can be uploaded now, that is, whether this
+   * texture is ready and has pending patches.
+   */
+  bool needsPatching() const;
+
+  /**
+   * Uploads all pending patches into the existing texture if this texture is ready.
+   * Patches for mip levels that were never uploaded are discarded.
+   *
+   * Returns true if any pixels were changed.
+   */
+  bool uploadPatches(Gl& gl);
 
   const std::vector<TextureBuffer>& buffersIfLoaded() const;
 
