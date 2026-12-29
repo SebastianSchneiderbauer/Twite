@@ -859,6 +859,18 @@ void ActionManager::createFileMenu()
     [](const auto& context) { return context.hasDocument(); },
   }));
 
+  fileMenu.addItem(addAction(
+    Action{
+      "Menu/File/Fork Texture...",
+      "Fork Texture...",
+      ActionContext::Any,
+      KeySequence{},
+      [](auto& context) { context.mapWindow().forkTexture(); },
+      [](const auto& context) {
+        return context.hasDocument() && context.mapWindow().canForkTexture();
+      },
+    }));
+
   auto& exportMenu = fileMenu.addMenu("Export");
   exportMenu.addItem(addAction(Action{
     "Menu/File/Export/Wavefront OBJ...",

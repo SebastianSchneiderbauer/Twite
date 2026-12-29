@@ -72,6 +72,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FlagsPopupEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FlashSelectionAnimation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FlyModeHelper.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ForkTextureForm.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FormWithSectionsLayout.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FourPaneMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GameDialog.cpp
@@ -144,6 +145,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RenderView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ReplaceMaterialDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RotateToolPage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SlidePanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SweepToolPage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ScaleToolPage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SearchBox.cpp
@@ -263,6 +265,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FlagsPopupEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FlashSelectionAnimation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FlyModeHelper.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ForkTextureForm.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FormWithSectionsLayout.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FourPaneMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/GameDialog.h
@@ -337,6 +340,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RenderView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ReplaceMaterialDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RotateToolPage.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SlidePanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SweepToolPage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ScaleToolPage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SearchBox.h

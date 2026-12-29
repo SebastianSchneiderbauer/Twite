@@ -17,23 +17,32 @@
  along with Twite. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <QComboBox>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QToolButton>
 #include <QtTest/QTest>
 
 #include "fs/TestEnvironment.h"
 #include "gl/GlManager.h"
 #include "gl/ResourceManager.h"
+#include "mdl/BrushFaceHandle.h"
+#include "mdl/BrushNode.h"
 #include "mdl/EntityNode.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
 #include "mdl/Map_Nodes.h"
+#include "mdl/Map_ReplaceMaterial.h"
+#include "mdl/Map_Selection.h"
+#include "mdl/TestFactory.h"
 #include "paint/PaintDocument.h"
 #include "ui/AppController.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
 #include "ui/ColorTable.h"
+#include "ui/ForkTextureForm.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewBase.h"
 #include "ui/MapWindow.h"
@@ -41,6 +50,7 @@
 #include "ui/PaintSession.h"
 #include "ui/TextureEditor.h"
 
+#include "kd/ranges/contains.h"
 #include "kd/result.h"
 #include "kd/vector_utils.h"
 
@@ -100,6 +110,24 @@ void drag(PaintCanvas& canvas, const QPoint& from, const QPoint& to)
 }
 
 } // namespace
+
+TEST_CASE("suggestForkName")
+{
+  const auto suggest = [](
+                         const std::string& name, const std::vector<std::string>& taken) {
+    return suggestForkName(name, [&](const auto& candidate) {
+      return kdl::ranges::contains(taken, candidate);
+    });
+  };
+
+  CHECK(suggest("base/wall", {}) == "base/wall_2");
+  CHECK(suggest("wall", {"wall_2", "wall_3"}) == "wall_4");
+  CHECK(suggest("wall_2", {}) == "wall_3");
+  CHECK(suggest("wall_128", {}) == "wall_128_2");
+  CHECK(suggest("wall_", {}) == "wall__2");
+  CHECK(suggest("wall1", {}) == "wall1_2");
+  CHECK(suggest("_1", {}) == "_1_2");
+}
 
 TEST_CASE("TextureEditor")
 {
@@ -203,6 +231,109 @@ TEST_CASE("TextureEditor")
 
         editor.undo();
         CHECK(name->text() == "wall (unsaved)");
+      }
+
+      SECTION("fork")
+      {
+        auto* wallNode =
+          mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+
+        auto* form = editor.findChild<ForkTextureForm*>();
+        auto* nameEdit = editor.findChild<QLineEdit*>("ForkTextureForm_Name");
+        auto* facesBox = editor.findChild<QComboBox*>("ForkTextureForm_Faces");
+        auto* button = editor.findChild<QPushButton*>("ForkTextureForm_Fork");
+        auto* messageLabel = editor.findChild<QLabel*>("ForkTextureForm_Message");
+        REQUIRE(form != nullptr);
+        CHECK(!form->isVisible());
+
+        editor.findChild<QToolButton*>("TextureEditor_Fork")->click();
+        CHECK(form->isVisible());
+        CHECK(nameEdit->text() == "wall_2");
+        CHECK(messageLabel->text().contains("unsaved strokes"));
+        CHECK(form->faces() == ForkFaces::None);
+
+        SECTION("shows why a name cannot be used")
+        {
+          nameEdit->setText("floor");
+          CHECK(!button->isEnabled());
+          CHECK(messageLabel->text().contains("already"));
+
+          QTest::keyClick(nameEdit, Qt::Key_Return);
+          CHECK(editor.materialName() == "wall");
+
+          nameEdit->setText("ceiling");
+          CHECK(button->isEnabled());
+        }
+
+        SECTION("Escape closes the form")
+        {
+          QTest::keyClick(nameEdit, Qt::Key_Escape);
+          CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
+          CHECK(name->text() == "wall (unsaved)");
+        }
+
+        SECTION("typing doesn't change the tool")
+        {
+          QTest::keyClicks(nameEdit, "eg");
+          CHECK(editor.tool() == PaintTool::Pencil);
+        }
+
+        SECTION("doesn't change any faces unless asked")
+        {
+          button->click();
+          CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
+          CHECK(name->text() == "wall_2");
+        }
+
+        SECTION("the suggested faces follow the selection until the user chooses")
+        {
+          mdl::selectNodes(map, {wallNode});
+          CHECK(form->faces() == ForkFaces::Selected);
+          mdl::deselectAll(map);
+          CHECK(form->faces() == ForkFaces::None);
+
+          facesBox->setFocus();
+          QTest::keyClick(facesBox, Qt::Key_Down);
+          CHECK(form->faces() == ForkFaces::All);
+          mdl::selectNodes(map, {wallNode});
+          CHECK(form->faces() == ForkFaces::All);
+        }
+
+        SECTION("changes the selected faces")
+        {
+          mdl::selectNodes(map, {wallNode});
+          REQUIRE(form->faces() == ForkFaces::Selected);
+
+          QTest::keyClick(nameEdit, Qt::Key_Return);
+          CHECK(mdl::facesWithMaterial(map, "wall").size() == 6);
+          CHECK(mdl::facesWithMaterial(map, "wall_2").size() == 6);
+          CHECK(map.selection().nodes == std::vector<mdl::Node*>{wallNode});
+        }
+
+        SECTION("changes all faces and shows the copy with the strokes")
+        {
+          facesBox->setCurrentIndex(facesBox->count() - 1);
+          REQUIRE(form->faces() == ForkFaces::All);
+          button->click();
+
+          CHECK(mdl::facesWithMaterial(map, "wall").empty());
+          CHECK(mdl::facesWithMaterial(map, "wall_2").size() == 12);
+          CHECK(env.fileExists("textures/wall_2.tga"));
+
+          CHECK(editor.materialName() == "wall_2");
+          CHECK(name->text() == "wall_2");
+          CHECK(editor.canUndo());
+          CHECK(pixel(*session.document("wall_2"), 1, 1) == Red);
+          CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
+
+          map.setCurrentMaterialName("wall");
+          CHECK(name->text() == "wall");
+          CHECK(pixel(*session.document("wall"), 1, 1) == Blue);
+
+          map.undoCommand();
+          CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
+        }
       }
 
       SECTION("a drag is one undo step")

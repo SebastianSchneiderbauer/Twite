@@ -30,22 +30,30 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "base/Logger.h"
+#include "gl/Material.h"
 #include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
+#include "mdl/BrushFaceHandle.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Assets.h"
+#include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/MaterialManager.h"
 #include "paint/PaintDocument.h"
 #include "paint/PaintPalette.h"
 #include "ui/ColorButton.h"
 #include "ui/ColorTable.h"
+#include "ui/ForkTextureForm.h"
 #include "ui/MapDocument.h"
 #include "ui/PaintCanvas.h"
 #include "ui/PaintSession.h"
+#include "ui/SlidePanel.h"
 #include "ui/ViewConstants.h"
 
 #include "kd/ranges/contains.h"
 #include "kd/result.h"
 
+#include <filesystem>
 #include <utility>
 
 namespace tb::ui
@@ -78,6 +86,21 @@ QColor toQColor(const RgbaB& color)
 QColor opaque(const QColor& color)
 {
   return QColor{color.rgb()};
+}
+
+/** Makes sure that the material is listed in the material browser. */
+void enableMaterialCollection(mdl::Map& map, const std::string& materialName)
+{
+  if (const auto* material = map.assetManager().materialManager().material(materialName))
+  {
+    const auto collection = std::filesystem::path{material->collectionName()};
+    if (auto collections = mdl::enabledMaterialCollections(map);
+        !kdl::ranges::contains(collections, collection))
+    {
+      collections.push_back(collection);
+      mdl::setEnabledMaterialCollections(map, collections);
+    }
+  }
 }
 
 paint::PaintRect drawLine(
@@ -170,6 +193,25 @@ void TextureEditor::redo()
   }
 }
 
+bool TextureEditor::canFork() const
+{
+  return !m_materialName.empty();
+}
+
+void TextureEditor::startFork()
+{
+  if (canFork())
+  {
+    const auto& materialManager = m_document.map().assetManager().materialManager();
+    m_forkPanel->setOpen(true);
+    m_forkForm->start(suggestForkName(m_materialName, [&](const auto& name) {
+      return materialManager.material(name) != nullptr;
+    }));
+    updateForkFaces();
+    updateForkMessage();
+  }
+}
+
 QByteArray TextureEditor::saveState() const
 {
   auto result = QByteArray{};
@@ -235,6 +277,16 @@ void TextureEditor::createGui()
   m_nameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   m_nameLabel->setTextFormat(Qt::PlainText);
 
+  m_forkButton = new QToolButton{};
+  m_forkButton->setObjectName("TextureEditor_Fork");
+  m_forkButton->setText(tr("Fork"));
+  m_forkButton->setToolTip(tr("Copy this texture under a new name"));
+  m_forkButton->setAutoRaise(true);
+  m_forkButton->setFocusPolicy(Qt::NoFocus);
+
+  m_forkForm = new ForkTextureForm{};
+  m_forkPanel = new SlidePanel{m_forkForm};
+
   m_toolBar = new PaintToolBar{};
 
   m_colorButton = new ColorButton{};
@@ -276,6 +328,7 @@ void TextureEditor::createGui()
     LayoutConstants::MediumVMargin);
   headerLayout->setSpacing(LayoutConstants::WideHMargin);
   headerLayout->addWidget(m_nameLabel, 1);
+  headerLayout->addWidget(m_forkButton);
   headerLayout->addWidget(m_toolBar);
   headerLayout->addWidget(m_colorButton);
   headerLayout->addWidget(m_zoomButton);
@@ -291,6 +344,7 @@ void TextureEditor::createGui()
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
   layout->addWidget(m_header);
+  layout->addWidget(m_forkPanel);
   layout->addLayout(m_contentLayout, 1);
   layout->addWidget(m_palettePanel);
   setLayout(layout);
@@ -311,6 +365,21 @@ void TextureEditor::createGui()
     m_canvas->setFocus();
   });
 
+  connect(m_forkButton, &QToolButton::clicked, this, [&]() {
+    if (m_forkPanel->isOpen())
+    {
+      closeForkForm();
+    }
+    else
+    {
+      startFork();
+    }
+  });
+  connect(
+    m_forkForm, &ForkTextureForm::nameChanged, this, &TextureEditor::updateForkMessage);
+  connect(m_forkForm, &ForkTextureForm::accepted, this, &TextureEditor::fork);
+  connect(m_forkForm, &ForkTextureForm::cancelled, this, &TextureEditor::closeForkForm);
+
   connect(m_zoomButton, &QToolButton::clicked, m_canvas, &PaintCanvas::zoomToFit);
   connect(m_canvas, &PaintCanvas::zoomChanged, this, &TextureEditor::updateZoom);
   connect(m_canvas, &PaintCanvas::strokeStarted, this, &TextureEditor::startStroke);
@@ -328,6 +397,8 @@ void TextureEditor::connectObservers()
     m_document.documentWasLoadedNotifier.connect([&]() { updateMaterial(); });
   m_notifierConnection +=
     m_document.assetsDidChangeNotifier.connect([&]() { updateMaterial(); });
+  m_notifierConnection += m_document.selectionDidChangeNotifier.connect(
+    [&](const auto&) { updateForkFaces(); });
 
   m_notifierConnection += m_paintSession.paintDocumentDidChangeNotifier.connect(
     [&](const auto& changedDocument, const auto& rect) {
@@ -335,6 +406,7 @@ void TextureEditor::connectObservers()
       {
         m_canvas->documentDidChange(rect);
         updateName();
+        updateForkMessage();
         emit undoStateChanged();
 
         if (
@@ -407,6 +479,7 @@ void TextureEditor::closeMaterial()
 {
   if (!m_materialName.empty())
   {
+    m_forkPanel->setOpen(false);
     m_canvas->setDocument(nullptr);
     m_paintSession.close(m_materialName);
     m_materialName.clear();
@@ -429,7 +502,76 @@ void TextureEditor::updateName()
     !m_saveError.isEmpty()                      ? tr("%1 (cannot be saved)").arg(name)
     : m_paintSession.isModified(m_materialName) ? tr("%1 (unsaved)").arg(name)
                                                 : name);
-  m_nameLabel->setToolTip(m_saveError.isEmpty() ? name : m_saveError);
+  m_nameLabel->setToolTip(
+    m_saveError.isEmpty() ? name : tr("%1\nFork it to save a copy.").arg(m_saveError));
+}
+
+void TextureEditor::updateForkFaces()
+{
+  if (m_forkPanel->isOpen())
+  {
+    auto& map = m_document.map();
+    m_forkForm->setFaceCounts(
+      mdl::selectedFacesWithMaterial(map, m_materialName).size(),
+      mdl::facesWithMaterial(map, m_materialName).size());
+  }
+}
+
+void TextureEditor::updateForkMessage()
+{
+  if (m_forkPanel->isOpen())
+  {
+    m_document.map().assetManager().newTextureFilePath(m_forkForm->name())
+      | kdl::transform([&](const auto&) {
+          m_forkForm->setHint(
+            m_paintSession.isModified(m_materialName)
+              ? tr("Your unsaved strokes move to the copy.")
+              : QString{});
+        })
+      | kdl::transform_error(
+        [&](const auto& e) { m_forkForm->setError(QString::fromStdString(e.msg)); });
+  }
+}
+
+void TextureEditor::fork()
+{
+  m_canvas->finishStroke();
+
+  const auto oldName = m_materialName;
+  const auto newName = m_forkForm->name();
+  const auto faces = m_forkForm->faces();
+
+  m_paintSession.fork(oldName, newName) | kdl::transform([&]() {
+    auto& map = m_document.map();
+    const auto facesToChange =
+      faces == ForkFaces::All        ? mdl::facesWithMaterial(map, oldName)
+      : faces == ForkFaces::Selected ? mdl::selectedFacesWithMaterial(map, oldName)
+                                     : std::vector<mdl::BrushFaceHandle>{};
+
+    enableMaterialCollection(map, newName);
+    if (mdl::replaceMaterial(map, facesToChange, newName))
+    {
+      m_document.logger().info() << "Forked texture " << oldName << " to " << newName;
+    }
+    else
+    {
+      m_document.logger().error()
+        << "Forked texture " << oldName << " to " << newName
+        << ", but the faces that should use it could not be changed";
+    }
+
+    // This closes the form and shows the new texture
+    map.setCurrentMaterialName(newName);
+    m_canvas->setFocus();
+  }) | kdl::transform_error([&](const auto& e) {
+    m_forkForm->setError(QString::fromStdString(e.msg));
+  });
+}
+
+void TextureEditor::closeForkForm()
+{
+  m_forkPanel->setOpen(false);
+  m_canvas->setFocus();
 }
 
 void TextureEditor::updateZoom()

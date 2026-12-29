@@ -374,6 +374,9 @@ public:
   bool infoPanelVisible() const;
 
   void toggleTextureEditor();
+
+  bool canForkTexture() const;
+  void forkTexture();
   bool textureEditorVisible() const;
 
   void toggleInspector();

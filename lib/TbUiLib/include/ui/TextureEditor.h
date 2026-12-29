@@ -45,9 +45,11 @@ namespace tb::ui
 {
 class ColorButton;
 class ColorTable;
+class ForkTextureForm;
 class MapDocument;
 class PaintCanvas;
 class PaintSession;
+class SlidePanel;
 
 /**
  * The pane in which the current material's texture is edited.
@@ -83,9 +85,12 @@ private:
 
   QWidget* m_header = nullptr;
   QLabel* m_nameLabel = nullptr;
+  QToolButton* m_forkButton = nullptr;
   PaintToolBar* m_toolBar = nullptr;
   ColorButton* m_colorButton = nullptr;
   QToolButton* m_zoomButton = nullptr;
+  ForkTextureForm* m_forkForm = nullptr;
+  SlidePanel* m_forkPanel = nullptr;
   PaintCanvas* m_canvas = nullptr;
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
@@ -115,6 +120,11 @@ public:
   void undo();
   void redo();
 
+  bool canFork() const;
+
+  /** Asks for the name of a copy of the texture. */
+  void startFork();
+
   QByteArray saveState() const;
   bool restoreState(const QByteArray& state);
 
@@ -138,6 +148,11 @@ private:
   void updateZoom();
   void updatePalette();
   void updatePaletteSelection();
+
+  void updateForkFaces();
+  void updateForkMessage();
+  void fork();
+  void closeForkForm();
 
   void startStroke(const QPoint& pixel);
   void continueStroke(const QPoint& from, const QPoint& to);

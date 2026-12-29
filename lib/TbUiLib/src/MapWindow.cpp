@@ -1014,6 +1014,11 @@ void MapWindow::bindEvents()
     this,
     &MapWindow::updateTitleDelayed);
   connect(
+    m_textureEditor,
+    &TextureEditor::undoStateChanged,
+    this,
+    &MapWindow::updateActionStateDelayed);
+  connect(
     m_gridChoice,
     QOverload<int>::of(&QComboBox::activated),
     this,
@@ -2218,6 +2223,16 @@ void MapWindow::toggleInfoPanel()
 bool MapWindow::infoPanelVisible() const
 {
   return m_infoPanel->isVisible();
+}
+
+bool MapWindow::canForkTexture() const
+{
+  return !m_textureEditor->isHidden() && m_textureEditor->canFork();
+}
+
+void MapWindow::forkTexture()
+{
+  m_textureEditor->startFork();
 }
 
 void MapWindow::toggleTextureEditor()
