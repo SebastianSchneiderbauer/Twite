@@ -153,7 +153,7 @@ The live preview comes before the drawing tools, because it is the riskiest part
 
 ## Hand-off to Claude Code
 
-Milestones 1 to 3 are broken down below. Plan each later milestone in the repository when it is reached, because the code will have changed by then.
+Milestones 1 to 4 are broken down below. Plan each later milestone in the repository when it is reached, because the code will have changed by then.
 
 ### Repository setup
 
@@ -220,6 +220,20 @@ The paint engine comes first and has no user interface, so it can be tested on i
 - [x] **Tools.** Pencil, eraser, eyedropper and fill, plus a palette panel with the colours of the texture.
 - [x] **Undo focus.** The focused pane decides whether undo and redo act on the map or on the texture.
 - [x] **Proof.** Drag the pencil and watch the wall change during the stroke, then reload the assets and check that the unsaved strokes are still there.
+
+### Milestone 4: saving to the textures folder
+
+The files come first, without any user interface, because a mistake here could damage textures that other maps use.
+
+- [x] **Encode images.** Write PNG and TGA with FreeImage, with an alpha channel only where it’s needed. JPEG is refused because every save would lose quality.
+- [x] **Find the file.** `AssetManager::textureFilePath` returns the real file of a material’s texture, also through a Quake 3 shader. Textures in packages and WADs and the default assets are refused, so they can only be forked.
+- [x] **Write safely.** `saveTexture` writes a complete new file before it replaces the old one, respects write protection, and keeps the original once as `<name>.png.bak`.
+- [ ] **Save (Modify).** Save the texture while the editor pane has the focus. Undo must still work afterwards, the asset reload must not discard the history, and a file that was changed on disk in the meantime must not be overwritten without asking.
+- [ ] **Unsaved strokes.** Ask before a window with unsaved textures closes.
+- [ ] **Layer sources.** Save and open `.ora` files in `textures_src`.
+- [ ] **Fork.** Copy the texture under a new name as a PNG and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures.
+- [ ] **New.** Create a blank texture with a chosen size.
+- [ ] **Proof.** Fork a texture and see it in the folder, on the wall and in the target engine without leaving the app.
 
 ### Notes on paint sessions
 
