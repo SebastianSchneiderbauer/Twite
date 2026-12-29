@@ -224,44 +224,41 @@ Result<void> PaintSession::fork(
   auto& entry = *it->second;
   contract_pre(!entry.document.strokeActive());
 
-  auto& map = m_document.map();
   auto stamp = fileStamp(materialName);
   return loadPaintDocument(materialName) | kdl::and_then([&](auto originalDocument) {
-           return map.assetManager().newTextureFilePath(newMaterialName)
-                  | kdl::and_then([&](const auto& path) {
-                      return fs::Disk::createDirectory(path.parent_path())
-                             | kdl::and_then([&](auto) {
-                                 return mdl::saveTexture(
-                                   path, flattenedImage(entry.document));
-                               });
-                    })
-                  | kdl::transform([&]() {
-                      if (entry.document.isModified())
-                      {
-                        auto newEntry =
-                          std::make_unique<Entry>(std::move(entry.document));
-                        newEntry->document.markAsSaved();
-                        m_entries.insert_or_assign(
-                          kdl::str_to_lower(newMaterialName), std::move(newEntry));
+           return saveNewTexture(newMaterialName, entry.document) | kdl::transform([&]() {
+                    if (entry.document.isModified())
+                    {
+                      auto newEntry = std::make_unique<Entry>(std::move(entry.document));
+                      newEntry->document.markAsSaved();
+                      m_entries.insert_or_assign(
+                        kdl::str_to_lower(newMaterialName), std::move(newEntry));
 
-                        entry.document = std::move(originalDocument);
-                        entry.fileStamp = std::move(stamp);
-                        updateTexture(materialName, entry, entry.document.bounds());
-                        paintDocumentDidChangeNotifier(
-                          entry.document, entry.document.bounds());
-                      }
-                    });
+                      entry.document = std::move(originalDocument);
+                      entry.fileStamp = std::move(stamp);
+                      updateTexture(materialName, entry, entry.document.bounds());
+                      paintDocumentDidChangeNotifier(
+                        entry.document, entry.document.bounds());
+                    }
+                  });
          })
-         | kdl::and_then([&]() -> Result<void> {
-             mdl::reloadAssets(map);
-             if (!map.assetManager().materialManager().material(newMaterialName))
-             {
-               return Error{fmt::format(
-                 "The texture {} was saved, but it could not be loaded.",
-                 newMaterialName)};
-             }
-             return kdl::void_success;
-           });
+         | kdl::and_then([&]() { return loadNewMaterial(newMaterialName); });
+}
+
+Result<void> PaintSession::create(
+  const std::string& materialName, const int width, const int height)
+{
+  contract_pre(width > 0 && height > 0);
+
+  auto pixels = std::vector<unsigned char>(size_t(width) * size_t(height) * 4, 128);
+  for (size_t i = 3; i < pixels.size(); i += 4)
+  {
+    pixels[i] = 255;
+  }
+
+  const auto document = paint::PaintDocument{paint::PaintImage{width, height, pixels}};
+  return saveNewTexture(materialName, document)
+         | kdl::and_then([&]() { return loadNewMaterial(materialName); });
 }
 
 paint::PaintRect PaintSession::edit(
@@ -276,6 +273,30 @@ paint::PaintRect PaintSession::edit(
   updateTexture(materialName, entry, rect);
   paintDocumentDidChangeNotifier(entry.document, rect);
   return rect;
+}
+
+Result<void> PaintSession::saveNewTexture(
+  const std::string& materialName, const paint::PaintDocument& document) const
+{
+  return m_document.map().assetManager().newTextureFilePath(materialName)
+         | kdl::and_then([&](const auto& path) {
+             return fs::Disk::createDirectory(path.parent_path())
+                    | kdl::and_then([&](auto) {
+                        return mdl::saveTexture(path, flattenedImage(document));
+                      });
+           });
+}
+
+Result<void> PaintSession::loadNewMaterial(const std::string& materialName)
+{
+  auto& map = m_document.map();
+  mdl::reloadAssets(map);
+  if (!map.assetManager().materialManager().material(materialName))
+  {
+    return Error{
+      fmt::format("The texture {} was saved, but it could not be loaded.", materialName)};
+  }
+  return kdl::void_success;
 }
 
 Result<paint::PaintDocument> PaintSession::loadPaintDocument(

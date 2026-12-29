@@ -146,7 +146,20 @@ public:
    */
   Result<void> fork(const std::string& materialName, const std::string& newMaterialName);
 
+  /**
+   * Saves a blank texture for a new material and reloads the assets, see
+   * mdl::AssetManager::newTextureFilePath for the name. The size must be positive.
+   *
+   * The texture is grey and opaque, so that it can be seen on a wall, and black and white
+   * strokes can be seen on it.
+   */
+  Result<void> create(const std::string& materialName, int width, int height);
+
 private:
+  Result<void> saveNewTexture(
+    const std::string& materialName, const paint::PaintDocument& document) const;
+  Result<void> loadNewMaterial(const std::string& materialName);
+
   Result<paint::PaintDocument> loadPaintDocument(const std::string& materialName) const;
 
   std::optional<fs::DiskFileStamp> fileStamp(const std::string& materialName) const;

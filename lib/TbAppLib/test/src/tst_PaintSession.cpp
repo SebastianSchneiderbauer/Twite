@@ -430,6 +430,21 @@ TEST_CASE("PaintSession")
     }
   }
 
+  SECTION("create")
+  {
+    CHECK(session.create("wall", 4, 4).is_error());
+    CHECK(env.loadFile("textures/wall.tga") == makeTga(8, 4, Blue));
+
+    REQUIRE(session.create("base/blank", 6, 3).is_success());
+    CHECK(std::filesystem::exists(env.dir() / "textures/base/blank.tga"));
+
+    const auto* paintDocument = session.open("base/blank") | kdl::value();
+    CHECK(paintDocument->bounds() == paint::PaintRect{0, 0, 6, 3});
+    CHECK(documentPixel(*paintDocument, 5, 2) == RgbaB{128, 128, 128, 255});
+    CHECK(!session.isModified("base/blank"));
+    CHECK(!paintDocument->canUndo());
+  }
+
   SECTION("save")
   {
     const auto redo = [](paint::PaintDocument& paintDocument) {
