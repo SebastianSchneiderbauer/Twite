@@ -217,9 +217,9 @@ The paint engine comes first and has no user interface, so it can be tested on i
 - [x] **Connect to the live path.** Turn a flattened rectangle into one `TexturePatch` per mip level, in the format of the texture. Refuse compressed textures with a clear message.
 - [x] **Paint session.** Load an existing texture into a paint document, refer to it by material name, and reapply unsaved pixels after an asset reload.
 - [x] **Editor pane.** Add a third widget to the splitter in `MapWindow`, with a `QPainter` canvas, zoom and pixel grid. Save its size like the others.
-- [ ] **Tools.** Eraser, eyedropper and fill, plus a palette panel. The pencil came with the editor pane, with a plain colour button.
+- [x] **Tools.** Pencil, eraser, eyedropper and fill, plus a palette panel with the colours of the texture.
 - [x] **Undo focus.** The focused pane decides whether undo and redo act on the map or on the texture.
-- [ ] **Proof.** Drag the pencil and watch the wall change during the stroke, then reload the assets and check that the unsaved strokes are still there.
+- [x] **Proof.** Drag the pencil and watch the wall change during the stroke, then reload the assets and check that the unsaved strokes are still there.
 
 ### Notes on paint sessions
 
@@ -235,6 +235,9 @@ Still open, to be solved with saving in milestone 4 at the latest:
 
 *View > Toggle Texture Editor* (Ctrl+6, or Cmd+6 on macOS) shows the pane, which is hidden at first. It follows the current material, so it shows the texture of the last selected face or the texture clicked in the browser. Selecting a whole brush doesn’t change it.
 
+- **Tools:** B pencil, E eraser, I eyedropper, G fill. The eyedropper returns to the previous tool after picking, and holding Alt picks a colour with any tool. Fill covers the connected area of exactly the same colour.
+- **Eraser:** makes pixels transparent, which show up as holes in the map right away. Formats without transparency need a rule for this once saving is added.
+- **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
 - **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
 - **Pan:** scroll on a trackpad, drag with the middle button, or drag with Space held.
 - **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy, paste and duplicate still act on the map.
