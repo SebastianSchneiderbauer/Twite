@@ -198,11 +198,13 @@ Save this plan in the repository as `docs/PLAN.md`.
 
 ### Milestone 2: live pixel path
 
-- [ ] **Partial upload call.** Add `texSubImage2D` to `Gl`, `GlQt`, `GlDebug` and `MockGl`, with a case in `tst_MockGl.cpp`.
-- [ ] **Pixel patches.** Let a ready `Texture` queue a changed rectangle per mip level and upload it into the existing texture ID. Cover it in `tst_Texture.cpp`, including several patches queued before one upload.
-- [ ] **Processing.** Make `Resource::needsProcessing` return true while a patch waits. `Resource::process` only reports a change when the state type changes, so a patch needs its own result.
-- [ ] **Light notification.** Add a pixels-changed notifier to `ResourceManager` beside `resourcesWereProcessedNotifier`. `RenderView` listens and redraws; `MapRenderer` does not, so no geometry is rebuilt. Cover it in `tst_ResourceManager.cpp`.
-- [ ] **Proof.** Add a debug menu action that scribbles on the selected face’s texture, and check the 3D, 2D, UV and browser views.
+- [x] **Partial upload call.** Add `texSubImage2D` to `Gl`, `GlQt`, `GlDebug` and `MockGl`, with a case in `tst_MockGl.cpp`.
+- [x] **Pixel patches.** Let a ready `Texture` queue a changed rectangle per mip level and upload it into the existing texture ID. Cover it in `tst_Texture.cpp`, including several patches queued before one upload.
+- [x] **Processing.** Make `Resource::needsProcessing` return true while a patch waits. `Resource::process` only reports a change when the state type changes, so a patch needs its own result.
+- [x] **Light notification.** Add a pixels-changed notifier to `ResourceManager` beside `resourcesWereProcessedNotifier`. `RenderView` listens and redraws; `MapRenderer` does not, so no geometry is rebuilt. Cover it in `tst_ResourceManager.cpp`.
+- [x] **Proof.** Add a debug menu action that scribbles on the selected face’s texture, and check the 3D, 2D, UV and browser views.
+
+Checked on macOS on 29 December 2026 with a Half-Life WAD. Four scribbles were uploaded at the next 20 ms timer tick (11 to 19 ms), and all views had started repainting 13 to 21 ms after the action, without a geometry callback in `MapRenderer`. The 2D views redraw too, but they draw brushes as wireframes and never show textures. Compressed textures (DXT, from DDS files) cannot take patches yet.
 
 ### Notes for milestone 3
 
