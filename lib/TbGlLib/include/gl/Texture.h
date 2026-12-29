@@ -158,6 +158,12 @@ public:
 
   const EmbeddedDefaults& embeddedDefaults() const;
 
+  /**
+   * The number of mip levels that were loaded, or, once this texture is ready, the number
+   * of mip levels that were uploaded. Zero if this texture was dropped.
+   */
+  size_t mipLevelCount() const;
+
   bool isReady() const;
 
   bool activate(Gl& gl, int minFilter, int magFilter) const;

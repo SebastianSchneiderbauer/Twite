@@ -171,6 +171,39 @@ TEST_CASE("Texture")
     CHECK(!texture.isReady());
   }
 
+  SECTION("mipLevelCount")
+  {
+    auto gl = MockGl{};
+    installTextureUploadSupport(gl);
+    gl.onDeleteTextures = [](GLsizei, const GLuint*) {};
+
+    auto mipBuffers = TextureBufferList{};
+    setMipBufferSize(mipBuffers, 3, 4, 4, GL_RGBA);
+    auto texture =
+      Texture{4, 4, RgbaF{}, GL_RGBA, NoEmbeddedDefaults{}, std::move(mipBuffers)};
+
+    SECTION("counts the uploaded mip levels")
+    {
+      CHECK(texture.mipLevelCount() == 3);
+      texture.upload(gl);
+      CHECK(texture.mipLevelCount() == 3);
+    }
+
+    SECTION("doesn't count the skipped mip levels of a masked texture")
+    {
+      texture.setAlphaDomain(img::ImageAlphaDomain::Binary);
+      texture.upload(gl);
+      CHECK(texture.mipLevelCount() == 1);
+    }
+
+    SECTION("is zero for a dropped texture")
+    {
+      texture.upload(gl);
+      texture.drop(gl);
+      CHECK(texture.mipLevelCount() == 0);
+    }
+  }
+
   SECTION("activate selects the mipmap or masked filter mode")
   {
     auto gl = MockGl{};

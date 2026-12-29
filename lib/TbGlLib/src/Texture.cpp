@@ -263,6 +263,16 @@ const EmbeddedDefaults& Texture::embeddedDefaults() const
   return m_embeddedDefaults;
 }
 
+size_t Texture::mipLevelCount() const
+{
+  return std::visit(
+    kdl::overload(
+      [](const TextureLoadedState& state) { return state.buffers.size(); },
+      [](const TextureReadyState& state) { return state.uploadedMipLevels; },
+      [](const TextureDroppedState&) { return size_t(0); }),
+    m_state);
+}
+
 bool Texture::isReady() const
 {
   return std::holds_alternative<TextureReadyState>(m_state);
