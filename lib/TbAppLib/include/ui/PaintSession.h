@@ -1,0 +1,103 @@
+/*
+ Copyright (C) 2026 Sebastian Schneiderbauer
+
+ This file is part of Twite, a fork of TrenchBroom.
+
+ Twite is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Twite is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Twite. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "base/NotifierConnection.h"
+#include "base/Result.h"
+#include "gl/ResourceId.h"
+#include "paint/PaintDocument.h"
+#include "paint/PaintRect.h"
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+
+namespace tb::gl
+{
+class Texture;
+}
+
+namespace tb::ui
+{
+class MapDocument;
+
+/**
+ * Holds the paint documents of the textures that are being painted on, and keeps the
+ * textures in the map views up to date.
+ *
+ * Paint documents belong to the name of a material, not to its texture, because
+ * reloading the assets can replace the texture. When that happens, unsaved changes are
+ * applied to the new texture. Paint documents without changes are loaded again instead.
+ */
+class PaintSession
+{
+private:
+  struct Entry
+  {
+    paint::PaintDocument document;
+
+    // The texture that shows the pixels of the document, if any
+    std::optional<gl::ResourceId> textureResourceId;
+  };
+
+  MapDocument& m_document;
+
+  // The keys are lower case. The entries keep their address.
+  std::unordered_map<std::string, std::unique_ptr<Entry>> m_entries;
+
+  NotifierConnection m_notifierConnection;
+
+public:
+  /** The map document must outlive this session. */
+  explicit PaintSession(MapDocument& document);
+
+  /**
+   * Returns the paint document for the material with the given name. Creates it from the
+   * material's texture file if it doesn't exist yet. The pointer remains valid for the
+   * lifetime of this session.
+   */
+  Result<const paint::PaintDocument*> open(const std::string& materialName);
+
+  /** Returns null if there is no paint document for the given material. */
+  const paint::PaintDocument* document(const std::string& materialName) const;
+
+  /** Whether the paint document of the given material has changes that can be undone. */
+  bool isModified(const std::string& materialName) const;
+
+  /**
+   * Changes the paint document of the given material and updates its texture. The
+   * function returns the rectangle that must be updated, like the functions of
+   * PaintDocument do. The paint document must have been opened.
+   */
+  paint::PaintRect edit(
+    const std::string& materialName,
+    const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
+
+private:
+  Result<paint::PaintDocument> loadPaintDocument(const std::string& materialName) const;
+
+  void updateTexture(
+    const std::string& materialName, Entry& entry, const paint::PaintRect& rect);
+  void updateReplacedTextures();
+};
+
+} // namespace tb::ui

@@ -1,0 +1,376 @@
+/*
+ Copyright (C) 2026 Sebastian Schneiderbauer
+
+ This file is part of Twite, a fork of TrenchBroom.
+
+ Twite is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Twite is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Twite. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "fs/TestEnvironment.h"
+#include "gl/Material.h"
+#include "gl/MockGl.h"
+#include "gl/ResourceManager.h"
+#include "gl/TestUtils.h"
+#include "gl/Texture.h"
+#include "mdl/AssetManager.h"
+#include "mdl/EnvironmentConfig.h"
+#include "mdl/GameConfigFixture.h"
+#include "mdl/Map.h"
+#include "mdl/MapFormat.h"
+#include "mdl/Map_Assets.h"
+#include "mdl/MaterialManager.h"
+#include "mdl/TestUtils.h"
+#include "paint/PaintDocument.h"
+#include "ui/MapDocument.h"
+#include "ui/PaintSession.h"
+
+#include "kd/result.h"
+#include "kd/task_manager.h"
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace tb::ui
+{
+namespace
+{
+
+using Pixels = std::vector<unsigned char>;
+
+const auto Red = RgbaB{255, 0, 0, 255};
+const auto Green = RgbaB{0, 255, 0, 255};
+const auto Blue = RgbaB{0, 0, 255, 255};
+
+/** An uncompressed TGA image that is filled with one colour. */
+std::string makeTga(const int width, const int height, const RgbaB& color)
+{
+  auto result = std::string(18, '\0');
+  result[2] = 2;
+  result[12] = char(width);
+  result[14] = char(height);
+  result[16] = 32;
+  result[17] = 0x28;
+  for (auto i = 0; i < width * height; ++i)
+  {
+    result += char(color.get<ColorChannel::b>());
+    result += char(color.get<ColorChannel::g>());
+    result += char(color.get<ColorChannel::r>());
+    result += char(color.get<ColorChannel::a>());
+  }
+  return result;
+}
+
+/** Keeps the pixels of the first mip level of every texture, like a graphics card. */
+struct FakeTextures
+{
+  struct Image
+  {
+    int width;
+    Pixels pixels;
+  };
+
+  gl::MockGl gl;
+  GLuint current = 0;
+  std::map<GLuint, Image> images;
+
+  FakeTextures()
+  {
+    gl::installTextureUploadSupport(gl);
+    gl.onDeleteTextures = [](GLsizei, const GLuint*) {};
+    gl.onBindTexture = [&](GLenum, const GLuint id) { current = id; };
+    gl.onTexImage2D = [&](
+                        GLenum,
+                        const GLint mipLevel,
+                        GLint,
+                        const GLsizei width,
+                        const GLsizei height,
+                        GLint,
+                        GLenum,
+                        GLenum,
+                        const GLvoid* data) {
+      if (mipLevel == 0)
+      {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        images[current] = {width, Pixels(bytes, bytes + width * height * 4)};
+      }
+    };
+    gl.onTexSubImage2D = [&](
+                           GLenum,
+                           const GLint mipLevel,
+                           const GLint x,
+                           const GLint y,
+                           const GLsizei width,
+                           const GLsizei height,
+                           GLenum,
+                           GLenum,
+                           const GLvoid* data) {
+      if (mipLevel == 0)
+      {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        auto& image = images[current];
+        for (auto row = 0; row < height; ++row)
+        {
+          std::copy_n(
+            bytes + row * width * 4,
+            width * 4,
+            image.pixels.data() + ((y + row) * image.width + x) * 4);
+        }
+      }
+    };
+  }
+
+  RgbaB pixel(const gl::Material& material, const int x, const int y)
+  {
+    material.activate(gl, GL_NEAREST, GL_NEAREST);
+    const auto& image = images.at(current);
+    const auto* bytes = image.pixels.data() + (y * image.width + x) * 4;
+    return RgbaB{bytes[0], bytes[1], bytes[2], bytes[3]};
+  }
+};
+
+RgbaB documentPixel(const paint::PaintDocument& document, const int x, const int y)
+{
+  const auto pixels = document.flatten({x, y, 1, 1});
+  return RgbaB{pixels[0], pixels[1], pixels[2], pixels[3]};
+}
+
+} // namespace
+
+TEST_CASE("PaintSession")
+{
+  auto env = fs::TestEnvironment{[](auto& e) {
+    e.createDirectory("textures");
+    e.createFile("textures/wall.tga", makeTga(8, 4, Blue));
+    e.createFile("textures/broken.tga", "not an image");
+  }};
+
+  auto gameInfo = mdl::DefaultGameInfo;
+  gameInfo.gameConfig.materialConfig.extensions = {".tga"};
+  gameInfo.gameConfig.materialConfig.palette = std::filesystem::path{};
+  gameInfo.gamePathPreference =
+    Preference<std::filesystem::path>{"Tests/PaintSession/Path", env.dir()};
+
+  const auto environmentConfig = mdl::EnvironmentConfig{};
+  auto taskManager = createTestTaskManager();
+  auto resourceManager = gl::ResourceManager{};
+  auto textures = FakeTextures{};
+
+  const auto processResources = [&]() {
+    gl::processResourcesSync(
+      resourceManager, gl::ProcessContext{textures.gl, [](auto, auto) {}});
+  };
+
+  auto document = MapDocument::createDocument(
+                    environmentConfig,
+                    gameInfo,
+                    mdl::MapFormat::Valve,
+                    vm::bbox3d{8192.0},
+                    *taskManager,
+                    resourceManager)
+                  | kdl::value();
+
+  const auto wall = [&]() -> const gl::Material& {
+    const auto* material =
+      document->map().assetManager().materialManager().material("wall");
+    REQUIRE(material != nullptr);
+    return *material;
+  };
+
+  const auto paintPixel = [](const int x, const int y, const RgbaB& color) {
+    return [=](paint::PaintDocument& paintDocument) {
+      paintDocument.beginStroke(0);
+      const auto rect =
+        paintDocument.draw([&](auto& image) { return image.setPixel(x, y, color); });
+      paintDocument.endStroke();
+      return rect;
+    };
+  };
+  const auto undo = [](paint::PaintDocument& paintDocument) {
+    return paintDocument.undo();
+  };
+
+  auto session = PaintSession{*document};
+
+  SECTION("open")
+  {
+    processResources();
+
+    SECTION("loads the pixels of the texture file")
+    {
+      const auto* paintDocument = session.open("wall") | kdl::value();
+      CHECK(paintDocument->bounds() == paint::PaintRect{0, 0, 8, 4});
+      CHECK(documentPixel(*paintDocument, 7, 3) == Blue);
+      CHECK(!session.isModified("wall"));
+    }
+
+    SECTION("returns the same document again")
+    {
+      const auto* paintDocument = session.open("wall") | kdl::value();
+      CHECK((session.open("WALL") | kdl::value()) == paintDocument);
+      CHECK(session.document("wall") == paintDocument);
+    }
+
+    SECTION("fails for missing and broken textures")
+    {
+      CHECK(session.open("missing").is_error());
+      CHECK(session.open("broken").is_error());
+      CHECK(session.document("broken") == nullptr);
+    }
+  }
+
+  SECTION("edit")
+  {
+    SECTION("updates the texture and nothing else")
+    {
+      processResources();
+      REQUIRE(session.open("wall").is_success());
+
+      session.edit("wall", paintPixel(2, 1, Red));
+      CHECK(session.isModified("wall"));
+      CHECK(textures.pixel(wall(), 2, 1) == Blue);
+
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 3, 1) == Blue);
+      CHECK(textures.pixel(wall(), 2, 2) == Blue);
+    }
+
+    SECTION("undo restores the texture")
+    {
+      processResources();
+      REQUIRE(session.open("wall").is_success());
+
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+      session.edit("wall", undo);
+      processResources();
+
+      CHECK(textures.pixel(wall(), 2, 1) == Blue);
+      CHECK(!session.isModified("wall"));
+    }
+
+    SECTION("changes made before the texture is loaded show up later")
+    {
+      REQUIRE(wall().texture() == nullptr);
+      REQUIRE(session.open("wall").is_success());
+
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 3, 1) == Blue);
+    }
+  }
+
+  SECTION("reloading the assets")
+  {
+    processResources();
+    REQUIRE(session.open("wall").is_success());
+
+    SECTION("keeps unsaved changes if the texture file is the same")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+
+      mdl::reloadAssets(document->map());
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+
+      session.edit("wall", paintPixel(3, 1, Green));
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 3, 1) == Green);
+    }
+
+    SECTION("applies unsaved changes to a replaced texture")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+
+      const auto oldId = wall().textureResource().id();
+      env.createFile("textures/wall.tga", makeTga(8, 4, Green));
+      mdl::reloadAssets(document->map());
+      REQUIRE(!(wall().textureResource().id() == oldId));
+
+      // this change is made while the new texture is still being loaded
+      session.edit("wall", paintPixel(3, 1, Red));
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 3, 1) == Red);
+      CHECK(textures.pixel(wall(), 4, 1) == Blue);
+
+      session.edit("wall", undo);
+      session.edit("wall", undo);
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Blue);
+    }
+
+    SECTION("loads a document without changes again")
+    {
+      const auto* paintDocument = session.document("wall");
+
+      env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+      mdl::reloadAssets(document->map());
+      processResources();
+
+      CHECK(session.document("wall") == paintDocument);
+      CHECK(paintDocument->bounds() == paint::PaintRect{0, 0, 4, 4});
+      CHECK(documentPixel(*paintDocument, 0, 0) == Green);
+
+      session.edit("wall", paintPixel(1, 1, Red));
+      processResources();
+      CHECK(textures.pixel(wall(), 1, 1) == Red);
+      CHECK(textures.pixel(wall(), 2, 1) == Green);
+    }
+
+    SECTION("keeps unsaved changes apart from a texture with another size")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+
+      env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+      mdl::reloadAssets(document->map());
+      processResources();
+      session.edit("wall", paintPixel(7, 1, Red));
+      processResources();
+
+      CHECK(session.isModified("wall"));
+      CHECK(documentPixel(*session.document("wall"), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 2, 1) == Green);
+    }
+
+    SECTION("keeps unsaved changes while the material is missing")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+
+      env.remove("textures/wall.tga");
+      mdl::reloadAssets(document->map());
+      processResources();
+      REQUIRE(
+        document->map().assetManager().materialManager().material("wall") == nullptr);
+      session.edit("wall", paintPixel(3, 1, Red));
+
+      env.createFile("textures/wall.tga", makeTga(8, 4, Green));
+      mdl::reloadAssets(document->map());
+      processResources();
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 3, 1) == Red);
+    }
+  }
+}
+
+} // namespace tb::ui
