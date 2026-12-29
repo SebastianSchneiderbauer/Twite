@@ -24,9 +24,11 @@
 
 #include "base/Color.h"
 #include "base/NotifierConnection.h"
+#include "paint/PaintRect.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintToolBar.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,6 +42,7 @@ class QToolButton;
 namespace tb::paint
 {
 class PaintDocument;
+class PaintImage;
 } // namespace tb::paint
 
 namespace tb::ui
@@ -47,7 +50,9 @@ namespace tb::ui
 class ColorButton;
 class ColorTable;
 class MapDocument;
+class ElidedLabel;
 class PaintCanvas;
+class PaintLayerPanel;
 class PaintSession;
 class SlidePanel;
 
@@ -70,12 +75,20 @@ private:
   // Says why the texture can't be saved, or empty if it can be
   QString m_saveError;
 
+  // The layer on which strokes are drawn, and its image to find it again after a change
+  size_t m_activeLayer = 0;
+  const paint::PaintImage* m_activeImage = nullptr;
+
+  // Whether the last undo step is a change of the opacity that can be replaced
+  bool m_canReplaceOpacity = false;
+
   QColor m_color = Qt::white;
 
   // The colours of the texture when it was opened, and those that were used since
   std::vector<QColor> m_colors;
 
-  // The tool of the current stroke, which can differ from the selected tool
+  // The tool of the current stroke, which can differ from the selected tool. Empty if the
+  // stroke doesn't draw because the active layer is hidden.
   std::optional<PaintTool> m_strokeTool;
   bool m_strokeUsedColor = false;
   QColor m_colorBeforeStroke;
@@ -84,13 +97,16 @@ private:
   PaintTool m_previousTool = PaintTool::Pencil;
 
   QWidget* m_header = nullptr;
-  QLabel* m_nameLabel = nullptr;
+  ElidedLabel* m_nameLabel = nullptr;
   QToolButton* m_forkButton = nullptr;
+  QToolButton* m_layersButton = nullptr;
   PaintToolBar* m_toolBar = nullptr;
   ColorButton* m_colorButton = nullptr;
   QToolButton* m_zoomButton = nullptr;
   NewTextureForm* m_newTextureForm = nullptr;
   SlidePanel* m_newTexturePanel = nullptr;
+  PaintLayerPanel* m_layerPanel = nullptr;
+  SlidePanel* m_layerSlidePanel = nullptr;
   PaintCanvas* m_canvas = nullptr;
   QWidget* m_messagePanel = nullptr;
   QLabel* m_messageLabel = nullptr;
@@ -120,6 +136,10 @@ public:
   /** Undoes the last step, or cancels the current stroke. */
   void undo();
   void redo();
+
+  /** The index of the layer on which strokes are drawn. */
+  size_t activeLayer() const;
+  void setActiveLayer(size_t layer);
 
   bool canFork() const;
 
@@ -152,6 +172,13 @@ private:
   void updateZoom();
   void updatePalette();
   void updatePaletteSelection();
+
+  void updateLayers();
+  void updateLayerPanelOpen();
+  void editLayers(const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
+  void addLayer();
+  void removeLayer(size_t layer);
+  void setLayerOpacity(uint8_t opacity, bool replacesPrevious);
 
   bool materialExists(const std::string& materialName) const;
 

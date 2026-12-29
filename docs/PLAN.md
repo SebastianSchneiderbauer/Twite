@@ -228,13 +228,19 @@ The files come first, without any user interface, because a mistake here could d
   - Only textures that are more than one plain layer get such a file, because the image holds everything else.
   - The layers are used only if they look exactly like the texture. Otherwise the texture wins, a warning appears in the console, and saving asks before it replaces the layers.
   - Groups are resolved into their layers. Files with blend modes or translucent groups open without layers, because saving would lose those.
-  - Strokes go to the topmost visible layer until milestone 5 adds the layer panel. Until then, layers can only come from other programs. Files from Krita and GIMP themselves are still untested.
+  - Files from Krita and GIMP themselves are still untested.
 - [x] **Fork.** Copy the texture under a new name as a PNG, or as a TGA if the game only loads that, and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures. The copy goes to the last enabled mod, or to the game’s own folder.
   - Unsaved strokes move to the copy with their undo history, and the original returns to its file.
   - The shipped profiles for Quake, Hexen 2 and Half-Life load no image files at all, so Fork refuses there and says why. Forks from a WAD work in profiles that list `.png` or `.tga` as well. The other games need the WAD writer or one for their own format.
   - A fork of a Quake 3 shader material copies only the image that the editor shows, not the shader.
 - [x] **New.** Create a blank texture with a chosen size, 64 × 64 by default, and offer to assign it to the selected faces. It’s an opaque grey, because a transparent texture could not be seen on the wall.
 - [ ] **Proof.** Fork a texture and see it in the folder, on the wall and in the target engine without leaving the app.
+
+### Milestone 5: import and layers
+
+- [x] **Layer panel.** Add, remove, hide, rename, reorder and merge layers, and set their opacity.
+- [ ] **Import dialog** with palette matching and dithering.
+- [ ] **Symmetry, wrap-around drawing and tiled preview.**
 
 ### Notes on paint sessions
 
@@ -252,6 +258,7 @@ Still open, to be solved with saving in milestone 4 at the latest:
 - **Tools:** B pencil, E eraser, I eyedropper, G fill. The eyedropper returns to the previous tool after picking, and holding Alt picks a colour with any tool. Fill covers the connected area of exactly the same colour.
 - **Eraser:** makes pixels transparent, which show up as holes in the map right away. Formats without transparency need a rule for this once saving is added.
 - **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
+- **Layers:** the *Layers* button or L shows the panel. Strokes go to the selected layer, and a hidden layer refuses them. Drag a row to reorder it, double-click it to rename it. With the list focused: arrows select, Alt with arrows moves, Space hides, Return renames, Delete removes. Dragging the opacity slider is one undo step. *Merge down* needs both layers to be visible.
 - **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
 - **Pan:** scroll on a trackpad, drag with the middle button, or drag with Space held.
 - **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy, paste and duplicate still act on the map.

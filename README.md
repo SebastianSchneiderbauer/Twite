@@ -11,11 +11,12 @@ Twite is in early development and has no releases yet, so you have to [build it 
 Open the texture editor with *View > Toggle Texture Editor*, then select a face or click a texture in the browser.
 
 - **Paint:** pencil (B), eraser (E), eyedropper (I) and fill (G), with a palette of the texture's colours, a pixel grid and zoom. Textures have their own undo history.
+- **Layers:** the *Layers* button (L) shows them. Add, hide, rename, reorder and merge layers, and set their opacity. A texture with layers keeps them in an OpenRaster file (`textures_src/<name>.ora`), the open format that Krita and GIMP use too.
 - **Save:** *File > Save Texture* appears in place of *Save Document* while the texture editor has the focus. The original file is kept once as `<name>.png.bak`.
 - **Fork:** *File > Fork Texture...* copies a texture under a new name and can assign the copy to faces. This is how you change textures that cannot be saved in place, such as those in WADs or JPEG files.
 - **New:** *File > New Texture...* creates a blank texture in any size up to 4096 × 4096.
 
-**Current limits:** Twite saves PNG and TGA files only. The Quake, Hexen 2 and Half-Life profiles load their textures from WADs, so you can paint there, but not save, fork or create textures yet. Textures with layers from an OpenRaster file (`textures_src/<name>.ora`) keep them, but there is no layer panel yet. That, importing images and writing WADs are planned.
+**Current limits:** Twite saves PNG and TGA files only. The Quake, Hexen 2 and Half-Life profiles load their textures from WADs, so you can paint there, but not save, fork or create textures yet. Importing images and writing WADs are planned.
 
 ## Relation to TrenchBroom
 

@@ -21,7 +21,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSlider>
 #include <QToolButton>
+#include <QWindow>
 #include <QtTest/QTest>
 
 #include "fs/TestEnvironment.h"
@@ -42,11 +44,14 @@
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
 #include "ui/ColorTable.h"
+#include "ui/ElidedLabel.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewBase.h"
 #include "ui/MapWindow.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintCanvas.h"
+#include "ui/PaintLayerList.h"
+#include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
 #include "ui/TextureEditor.h"
 
@@ -182,7 +187,8 @@ TEST_CASE("TextureEditor")
     editor.resize(400, 400);
 
     auto* message = editor.findChild<QLabel*>("TextureEditor_Message");
-    auto* name = editor.findChild<QLabel*>("TextureEditor_Name");
+    auto* name =
+      static_cast<ElidedLabel*>(editor.findChild<QWidget*>("TextureEditor_Name"));
     REQUIRE(message != nullptr);
     REQUIRE(name != nullptr);
 
@@ -217,6 +223,238 @@ TEST_CASE("TextureEditor")
 
       map.setCurrentMaterialName("missing");
       CHECK(message->isVisible());
+    }
+
+    SECTION("layers")
+    {
+      map.setCurrentMaterialName("wall");
+      editor.show();
+
+      const auto* paintDocument = session.document("wall");
+      REQUIRE(paintDocument != nullptr);
+      const auto layerNames = [&]() {
+        auto result = std::vector<std::string>{};
+        for (const auto& layer : paintDocument->layers())
+        {
+          result.push_back(layer.name());
+        }
+        return result;
+      };
+      using Names = std::vector<std::string>;
+
+      auto* layersButton = editor.findChild<QToolButton*>("TextureEditor_Layers");
+      auto* panel = editor.findChild<PaintLayerPanel*>();
+      auto* list = editor.findChild<PaintLayerList*>();
+      auto* addButton = editor.findChild<QToolButton*>("PaintLayerPanel_Add");
+      auto* removeButton = editor.findChild<QToolButton*>("PaintLayerPanel_Remove");
+      auto* mergeButton = editor.findChild<QToolButton*>("PaintLayerPanel_Merge");
+      auto* opacitySlider = editor.findChild<QSlider*>("PaintLayerPanel_Opacity");
+      REQUIRE(panel != nullptr);
+      REQUIRE(list != nullptr);
+
+      const auto rowPosition = [&](const size_t layer) {
+        return QPoint{list->width() / 2, list->rowCenter(layer)};
+      };
+      const auto widgetOfRow = [&](const size_t layer, const char* objectName) {
+        QWidget* result = nullptr;
+        for (auto* widget : list->findChildren<QWidget*>(objectName))
+        {
+          const auto y = widget->mapTo(list, widget->rect().center()).y();
+          if (
+            widget->isEnabledTo(list)
+            && std::abs(y - list->rowCenter(layer)) < PaintLayerList::RowHeight / 2)
+          {
+            result = widget;
+          }
+        }
+        return result;
+      };
+      const auto draw = [&]() {
+        QTest::mouseClick(
+          &editor.canvas(), Qt::LeftButton, {}, editor.canvas().rect().center());
+      };
+
+      CHECK(!panel->isVisible());
+      layersButton->click();
+      CHECK(panel->isVisible());
+      CHECK(layersButton->text() == "Layers");
+      CHECK(!removeButton->isEnabled());
+      CHECK(!mergeButton->isEnabled());
+
+      addButton->click();
+      addButton->click();
+      CHECK(layerNames() == Names{"Background", "Layer 1", "Layer 2"});
+      CHECK(editor.activeLayer() == 2);
+      CHECK(layersButton->text() == "Layers (3)");
+      CHECK(removeButton->isEnabled());
+      CHECK(mergeButton->isEnabled());
+
+      // wait until the rows are in their places
+      REQUIRE(QTest::qWaitFor([&]() {
+        return panel->height() > 3 * PaintLayerList::RowHeight;
+      }));
+      QTest::qWait(500);
+
+      SECTION("strokes go to the active layer")
+      {
+        QTest::mouseClick(list, Qt::LeftButton, {}, rowPosition(1));
+        CHECK(editor.activeLayer() == 1);
+
+        const auto before =
+          paintDocument->layers()[1].image().pixels(paintDocument->bounds());
+        draw();
+        CHECK(
+          paintDocument->layers()[1].image().pixels(paintDocument->bounds()) != before);
+        CHECK(
+          paintDocument->layers()[2].image().pixels(paintDocument->bounds()) == before);
+      }
+
+      SECTION("hidden layers cannot be drawn on")
+      {
+        auto* hiddenButton =
+          qobject_cast<QToolButton*>(widgetOfRow(2, "PaintLayerList_Hidden"));
+        REQUIRE(hiddenButton != nullptr);
+        hiddenButton->click();
+        CHECK(!paintDocument->layers()[2].visible());
+        CHECK(!mergeButton->isEnabled());
+
+        const auto before =
+          paintDocument->layers()[2].image().pixels(paintDocument->bounds());
+        draw();
+        CHECK(!paintDocument->strokeActive());
+        CHECK(
+          paintDocument->layers()[2].image().pixels(paintDocument->bounds()) == before);
+
+        hiddenButton->click();
+        draw();
+        CHECK(
+          paintDocument->layers()[2].image().pixels(paintDocument->bounds()) != before);
+      }
+
+      SECTION("can be dragged")
+      {
+        QTest::mousePress(list, Qt::LeftButton, {}, rowPosition(2));
+        QTest::mouseMove(list, rowPosition(1));
+        QTest::mouseMove(list, rowPosition(0));
+        QTest::mouseRelease(list, Qt::LeftButton, {}, rowPosition(0));
+        CHECK(layerNames() == Names{"Layer 2", "Background", "Layer 1"});
+        CHECK(editor.activeLayer() == 0);
+
+        editor.undo();
+        CHECK(layerNames() == Names{"Background", "Layer 1", "Layer 2"});
+        CHECK(editor.activeLayer() == 2);
+      }
+
+      SECTION("can be renamed")
+      {
+        // Sent to the window, so that the clicks take the way through the widgets of the
+        // row
+        QTest::mouseDClick(
+          editor.windowHandle(),
+          Qt::LeftButton,
+          {},
+          list->mapTo(&editor, rowPosition(1)));
+        auto* nameEdit = editor.findChild<QLineEdit*>("PaintLayerList_NameEdit");
+        REQUIRE(nameEdit != nullptr);
+        CHECK(nameEdit->text() == "Layer 1");
+
+        SECTION("with Return")
+        {
+          nameEdit->setText(" Rust ");
+          QTest::keyClick(nameEdit, Qt::Key_Return);
+          CHECK(layerNames() == Names{"Background", "Rust", "Layer 2"});
+        }
+
+        SECTION("unless it's cancelled")
+        {
+          nameEdit->setText("Rust");
+          QTest::keyClick(nameEdit, Qt::Key_Escape);
+          CHECK(layerNames() == Names{"Background", "Layer 1", "Layer 2"});
+        }
+      }
+
+      SECTION("can be removed and merged")
+      {
+        draw();
+        const auto before = paintDocument->flatten(paintDocument->bounds());
+        mergeButton->click();
+        CHECK(layerNames() == Names{"Background", "Layer 1"});
+        CHECK(editor.activeLayer() == 1);
+        CHECK(paintDocument->flatten(paintDocument->bounds()) == before);
+
+        removeButton->click();
+        CHECK(layerNames() == Names{"Background"});
+        CHECK(editor.activeLayer() == 0);
+        CHECK(!removeButton->isEnabled());
+
+        editor.undo();
+        editor.undo();
+        CHECK(layerNames() == Names{"Background", "Layer 1", "Layer 2"});
+      }
+
+      SECTION("dragging the opacity slider is one undo step")
+      {
+        // pressed beside the center of the handle, so that the value can already change
+        const auto y = opacitySlider->height() / 2;
+        const auto width = opacitySlider->width();
+        QTest::mousePress(opacitySlider, Qt::LeftButton, {}, QPoint{width - 9, y});
+        opacitySlider->setValue(97);
+        for (const auto x : {width * 3 / 4, width / 2, width / 3})
+        {
+          QTest::mouseMove(opacitySlider, QPoint{x, y});
+        }
+        opacitySlider->setValue(40);
+        QTest::mouseRelease(opacitySlider, Qt::LeftButton, {}, QPoint{width / 3, y});
+        CHECK(paintDocument->layers()[2].opacity() == 102);
+
+        editor.undo();
+        CHECK(paintDocument->layers()[2].opacity() == 255);
+        CHECK(opacitySlider->value() == 100);
+        CHECK(paintDocument->layers().size() == 3);
+
+        // single steps are not merged
+        opacitySlider->setValue(80);
+        opacitySlider->setValue(60);
+        editor.undo();
+        CHECK(paintDocument->layers()[2].opacity() == 204);
+      }
+
+      SECTION("can be used with the keyboard")
+      {
+        list->setFocus();
+        QTest::keyClick(list, Qt::Key_Down);
+        CHECK(editor.activeLayer() == 1);
+        QTest::keyClick(list, Qt::Key_Down, Qt::AltModifier);
+        CHECK(layerNames() == Names{"Layer 1", "Background", "Layer 2"});
+        CHECK(editor.activeLayer() == 0);
+        QTest::keyClick(list, Qt::Key_Space);
+        CHECK(!paintDocument->layers()[0].visible());
+        QTest::keyClick(list, Qt::Key_Delete);
+        CHECK(layerNames() == Names{"Background", "Layer 2"});
+      }
+
+      SECTION("the panel follows the texture")
+      {
+        map.setCurrentMaterialName("floor");
+        CHECK(layersButton->text() == "Layers");
+        CHECK(editor.activeLayer() == 0);
+        CHECK(panel->isVisible());
+
+        map.setCurrentMaterialName("missing");
+        CHECK(QTest::qWaitFor([&]() { return !panel->isVisible(); }));
+
+        map.setCurrentMaterialName("wall");
+        CHECK(layersButton->text() == "Layers (3)");
+        CHECK(QTest::qWaitFor([&]() { return panel->isVisible(); }));
+
+        QTest::keyClick(&editor.canvas(), Qt::Key_L);
+        CHECK(!layersButton->isChecked());
+
+        auto otherEditor = TextureEditor{*document, session};
+        layersButton->click();
+        CHECK(otherEditor.restoreState(editor.saveState()));
+        CHECK(otherEditor.findChild<QToolButton*>("TextureEditor_Layers")->isChecked());
+      }
     }
 
     SECTION("creates a new texture")
@@ -301,7 +539,7 @@ TEST_CASE("TextureEditor")
       CHECK(pixel(paintDocument, 2, 1) == Red);
       CHECK(pixel(paintDocument, 4, 1) == Red);
       CHECK(pixel(paintDocument, 5, 1) == Blue);
-      CHECK(name->text() == "wall (unsaved)");
+      CHECK(name->text() == QString{"\u2022 wall"});
 
       SECTION("shows that the texture was saved")
       {
@@ -310,7 +548,7 @@ TEST_CASE("TextureEditor")
         CHECK(editor.canUndo());
 
         editor.undo();
-        CHECK(name->text() == "wall (unsaved)");
+        CHECK(name->text() == QString{"\u2022 wall"});
       }
 
       SECTION("fork")
@@ -350,7 +588,7 @@ TEST_CASE("TextureEditor")
         {
           QTest::keyClick(nameEdit, Qt::Key_Escape);
           CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
-          CHECK(name->text() == "wall (unsaved)");
+          CHECK(name->text() == QString{"\u2022 wall"});
         }
 
         SECTION("typing doesn't change the tool")
@@ -567,7 +805,7 @@ TEST_CASE("TextureEditor")
         CHECK(!editor.canUndo());
         map.setCurrentMaterialName("wall");
         CHECK(editor.canUndo());
-        CHECK(name->text() == "wall (unsaved)");
+        CHECK(name->text() == QString{"\u2022 wall"});
       }
 
       SECTION("switching the texture during a stroke ends the stroke")

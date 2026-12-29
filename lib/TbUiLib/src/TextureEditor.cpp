@@ -19,6 +19,7 @@
 
 #include "ui/TextureEditor.h"
 
+#include <QCursor>
 #include <QDataStream>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -29,6 +30,7 @@
 #include <QScrollArea>
 #include <QStackedLayout>
 #include <QToolButton>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 #include "base/Logger.h"
@@ -44,9 +46,12 @@
 #include "paint/PaintPalette.h"
 #include "ui/ColorButton.h"
 #include "ui/ColorTable.h"
+#include "ui/ElidedLabel.h"
 #include "ui/MapDocument.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintCanvas.h"
+#include "ui/PaintLayerList.h"
+#include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
 #include "ui/SlidePanel.h"
 #include "ui/ViewConstants.h"
@@ -54,7 +59,9 @@
 #include "kd/ranges/contains.h"
 #include "kd/result.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <string>
 #include <utility>
 
 namespace tb::ui
@@ -104,8 +111,8 @@ void enableMaterialCollection(mdl::Map& map, const std::string& materialName)
   }
 }
 
-/** The topmost visible layer, so that a stroke can be seen. */
-size_t strokeLayer(const paint::PaintDocument& document)
+/** The topmost visible layer, so that strokes can be seen. */
+size_t initialLayer(const paint::PaintDocument& document)
 {
   const auto& layers = document.layers();
   for (auto i = layers.size(); i > 0; --i)
@@ -116,6 +123,19 @@ size_t strokeLayer(const paint::PaintDocument& document)
     }
   }
   return layers.size() - 1;
+}
+
+std::string newLayerName(const paint::PaintDocument& document)
+{
+  for (size_t i = 1;; ++i)
+  {
+    auto name = "Layer " + std::to_string(i);
+    if (std::ranges::none_of(
+          document.layers(), [&](const auto& layer) { return layer.name() == name; }))
+    {
+      return name;
+    }
+  }
 }
 
 paint::PaintRect drawLine(
@@ -190,6 +210,7 @@ bool TextureEditor::canRedo() const
 
 void TextureEditor::undo()
 {
+  m_canReplaceOpacity = false;
   if (m_canvas->strokeActive())
   {
     m_canvas->cancelStroke();
@@ -202,9 +223,28 @@ void TextureEditor::undo()
 
 void TextureEditor::redo()
 {
+  m_canReplaceOpacity = false;
   if (canRedo())
   {
     m_paintSession.edit(m_materialName, [](auto& document) { return document.redo(); });
+  }
+}
+
+size_t TextureEditor::activeLayer() const
+{
+  return m_activeLayer;
+}
+
+void TextureEditor::setActiveLayer(const size_t layer)
+{
+  if (const auto* document = paintDocument();
+      document && layer < document->layers().size() && layer != m_activeLayer)
+  {
+    m_canvas->finishStroke();
+    m_canReplaceOpacity = false;
+    m_activeLayer = layer;
+    m_activeImage = &document->layers()[layer].image();
+    updateLayers();
   }
 }
 
@@ -241,7 +281,7 @@ QByteArray TextureEditor::saveState() const
 {
   auto result = QByteArray{};
   auto stream = QDataStream{&result, QIODevice::WriteOnly};
-  stream << isVisible();
+  stream << isVisible() << m_layersButton->isChecked();
   return result;
 }
 
@@ -254,6 +294,11 @@ bool TextureEditor::restoreState(const QByteArray& state)
   if (stream.status() == QDataStream::Ok)
   {
     setVisible(visible);
+
+    // Older versions didn't save this
+    auto layersVisible = false;
+    stream >> layersVisible;
+    m_layersButton->setChecked(layersVisible);
     return true;
   }
 
@@ -287,6 +332,9 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
     case Qt::Key_G:
       setTool(PaintTool::Fill);
       return;
+    case Qt::Key_L:
+      m_layersButton->toggle();
+      return;
     default:
       break;
     }
@@ -296,11 +344,8 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
 
 void TextureEditor::createGui()
 {
-  m_nameLabel = new QLabel{};
+  m_nameLabel = new ElidedLabel{Qt::ElideRight};
   m_nameLabel->setObjectName("TextureEditor_Name");
-  // A long name must not widen the pane
-  m_nameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  m_nameLabel->setTextFormat(Qt::PlainText);
 
   m_forkButton = new QToolButton{};
   m_forkButton->setObjectName("TextureEditor_Fork");
@@ -308,6 +353,16 @@ void TextureEditor::createGui()
   m_forkButton->setToolTip(tr("Copy this texture under a new name"));
   m_forkButton->setAutoRaise(true);
   m_forkButton->setFocusPolicy(Qt::NoFocus);
+
+  m_layersButton = new QToolButton{};
+  m_layersButton->setObjectName("TextureEditor_Layers");
+  m_layersButton->setText(tr("Layers"));
+  m_layersButton->setCheckable(true);
+  m_layersButton->setAutoRaise(true);
+  m_layersButton->setFocusPolicy(Qt::NoFocus);
+
+  m_layerPanel = new PaintLayerPanel{};
+  m_layerSlidePanel = new SlidePanel{m_layerPanel};
 
   m_newTextureForm = new NewTextureForm{};
   m_newTexturePanel = new SlidePanel{m_newTextureForm};
@@ -369,6 +424,7 @@ void TextureEditor::createGui()
   headerLayout->setSpacing(LayoutConstants::WideHMargin);
   headerLayout->addWidget(m_nameLabel, 1);
   headerLayout->addWidget(m_forkButton);
+  headerLayout->addWidget(m_layersButton);
   headerLayout->addWidget(m_toolBar);
   headerLayout->addWidget(m_colorButton);
   headerLayout->addWidget(m_zoomButton);
@@ -385,6 +441,7 @@ void TextureEditor::createGui()
   layout->setSpacing(0);
   layout->addWidget(m_header);
   layout->addWidget(m_newTexturePanel);
+  layout->addWidget(m_layerSlidePanel);
   layout->addLayout(m_contentLayout, 1);
   layout->addWidget(m_palettePanel);
   setLayout(layout);
@@ -426,6 +483,48 @@ void TextureEditor::createGui()
     m_newTextureForm, &NewTextureForm::accepted, this, &TextureEditor::createTexture);
   connect(m_newTextureForm, &NewTextureForm::cancelled, this, &TextureEditor::closeForm);
 
+  connect(
+    m_layersButton, &QToolButton::toggled, this, &TextureEditor::updateLayerPanelOpen);
+  connect(m_layerPanel, &PaintLayerPanel::layerAdded, this, &TextureEditor::addLayer);
+  connect(
+    m_layerPanel,
+    &PaintLayerPanel::opacityChanged,
+    this,
+    &TextureEditor::setLayerOpacity);
+
+  auto* layerList = &m_layerPanel->list();
+  connect(
+    layerList, &PaintLayerList::layerSelected, this, &TextureEditor::setActiveLayer);
+  connect(layerList, &PaintLayerList::layerRemoved, this, &TextureEditor::removeLayer);
+  connect(
+    layerList,
+    &PaintLayerList::layerHidden,
+    this,
+    [&](const auto layer, const auto hidden) {
+      editLayers(
+        [&](auto& document) { return document.setLayerVisible(layer, !hidden); });
+    });
+  connect(
+    layerList,
+    &PaintLayerList::layerRenamed,
+    this,
+    [&](const auto layer, const auto& name) {
+      editLayers(
+        [&](auto& document) { return document.setLayerName(layer, name.toStdString()); });
+    });
+  connect(
+    layerList,
+    &PaintLayerList::layerMoved,
+    this,
+    [&](const auto layer, const auto newIndex) {
+      editLayers([&](auto& document) { return document.moveLayer(layer, newIndex); });
+    });
+  connect(layerList, &PaintLayerList::layerMergedDown, this, [&](const auto layer) {
+    editLayers([&](auto& document) { return document.mergeLayerDown(layer); });
+    setActiveLayer(layer - 1);
+  });
+  connect(layerList, &PaintLayerList::finished, this, [&]() { m_canvas->setFocus(); });
+
   connect(m_zoomButton, &QToolButton::clicked, m_canvas, &PaintCanvas::zoomToFit);
   connect(m_canvas, &PaintCanvas::zoomChanged, this, &TextureEditor::updateZoom);
   connect(m_canvas, &PaintCanvas::strokeStarted, this, &TextureEditor::startStroke);
@@ -452,6 +551,7 @@ void TextureEditor::connectObservers()
       {
         m_canvas->documentDidChange(rect);
         updateName();
+        updateLayers();
         updateFormMessage();
         emit undoStateChanged();
 
@@ -511,7 +611,12 @@ void TextureEditor::updateMaterial()
     m_header->show();
     m_palettePanel->show();
     m_contentLayout->setCurrentWidget(m_canvas);
+    m_activeLayer = initialLayer(*document);
+    m_activeImage = nullptr;
+    m_canReplaceOpacity = false;
     updateName();
+    updateLayers();
+    updateLayerPanelOpen();
     updatePalette();
     emit undoStateChanged();
   }) | kdl::transform_error([&](const auto& e) {
@@ -530,6 +635,7 @@ void TextureEditor::closeMaterial()
       m_newTexturePanel->setOpen(false);
     }
     m_canvas->setDocument(nullptr);
+    m_layerPanel->setDocument(nullptr, 0);
     m_paintSession.close(m_materialName);
     m_materialName.clear();
     emit undoStateChanged();
@@ -539,6 +645,7 @@ void TextureEditor::closeMaterial()
 void TextureEditor::showMessage(const QString& message)
 {
   m_header->hide();
+  updateLayerPanelOpen();
   m_palettePanel->hide();
   m_messageLabel->setText(message);
   m_contentLayout->setCurrentWidget(m_messagePanel);
@@ -547,12 +654,90 @@ void TextureEditor::showMessage(const QString& message)
 void TextureEditor::updateName()
 {
   const auto name = QString::fromStdString(m_materialName);
-  m_nameLabel->setText(
-    !m_saveError.isEmpty()                      ? tr("%1 (cannot be saved)").arg(name)
-    : m_paintSession.isModified(m_materialName) ? tr("%1 (unsaved)").arg(name)
-                                                : name);
+  const auto isModified = m_paintSession.isModified(m_materialName);
+
+  // There isn't much space, so the mark comes first
   m_nameLabel->setToolTip(
-    m_saveError.isEmpty() ? name : tr("%1\nFork it to save a copy.").arg(m_saveError));
+    !m_saveError.isEmpty() ? tr("%1\n%2\nFork it to save a copy.").arg(name, m_saveError)
+    : isModified           ? tr("%1\nThis texture has unsaved changes.").arg(name)
+                           : name);
+  m_nameLabel->setText(
+    !m_saveError.isEmpty() ? tr("%1 (cannot be saved)").arg(name)
+    : isModified           ? tr("\u2022 %1").arg(name)
+                           : name);
+}
+
+void TextureEditor::updateLayers()
+{
+  const auto* document = paintDocument();
+  if (!document || document->strokeActive())
+  {
+    // The thumbnails can wait until the end of the stroke
+    return;
+  }
+
+  const auto& layers = document->layers();
+  const auto it = std::ranges::find_if(
+    layers, [&](const auto& layer) { return &layer.image() == m_activeImage; });
+  m_activeLayer = it != layers.end() ? size_t(it - layers.begin())
+                                     : std::min(m_activeLayer, layers.size() - 1);
+  m_activeImage = &layers[m_activeLayer].image();
+
+  m_layerPanel->setDocument(document, m_activeLayer);
+  m_layersButton->setText(
+    layers.size() > 1 ? tr("Layers (%1)").arg(layers.size()) : tr("Layers"));
+  m_layersButton->setToolTip(
+    tr("Show the layers (L)\nStrokes go to \"%1\"")
+      .arg(QString::fromStdString(layers[m_activeLayer].name())));
+}
+
+void TextureEditor::updateLayerPanelOpen()
+{
+  m_layerSlidePanel->setOpen(m_layersButton->isChecked() && !m_materialName.empty());
+  if (!m_layerSlidePanel->isOpen() && m_layerSlidePanel->isAncestorOf(focusWidget()))
+  {
+    m_canvas->setFocus();
+  }
+}
+
+void TextureEditor::editLayers(
+  const std::function<paint::PaintRect(paint::PaintDocument&)>& edit)
+{
+  m_canvas->finishStroke();
+  m_canReplaceOpacity = false;
+  m_paintSession.edit(m_materialName, edit);
+}
+
+void TextureEditor::addLayer()
+{
+  const auto newLayer = m_activeLayer + 1;
+  editLayers(
+    [&](auto& document) { return document.addLayer(newLayer, newLayerName(document)); });
+  setActiveLayer(newLayer);
+}
+
+void TextureEditor::removeLayer(const size_t layer)
+{
+  const auto isActive = layer == m_activeLayer;
+  editLayers([&](auto& document) { return document.removeLayer(layer); });
+  if (isActive && layer > 0)
+  {
+    setActiveLayer(layer - 1);
+  }
+}
+
+void TextureEditor::setLayerOpacity(const uint8_t opacity, const bool replacesPrevious)
+{
+  m_canvas->finishStroke();
+
+  // One drag of the slider is one undo step
+  const auto undoPrevious = replacesPrevious && m_canReplaceOpacity;
+  m_paintSession.edit(m_materialName, [&](auto& document) {
+    const auto undoRect = undoPrevious ? document.undo() : paint::PaintRect{};
+    const auto rect = document.setLayerOpacity(m_activeLayer, opacity);
+    m_canReplaceOpacity = !rect.empty();
+    return merge(undoRect, rect);
+  });
 }
 
 bool TextureEditor::materialExists(const std::string& materialName) const
@@ -701,8 +886,21 @@ void TextureEditor::startStroke(const QPoint& pixel)
     return;
   }
 
+  if (const auto& layer = paintDocument()->layers()[m_activeLayer]; !layer.visible())
+  {
+    m_strokeTool = std::nullopt;
+    m_layerPanel->list().shake(m_activeLayer);
+    QToolTip::showText(
+      QCursor::pos(),
+      tr("The layer \"%1\" is hidden. Show it to draw on it.")
+        .arg(QString::fromStdString(layer.name()).toHtmlEscaped()),
+      m_canvas);
+    return;
+  }
+
+  m_canReplaceOpacity = false;
   const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
-    document.beginStroke(strokeLayer(document));
+    document.beginStroke(m_activeLayer);
     if (m_strokeTool == PaintTool::Fill)
     {
       return document.draw([&](auto& image) {
@@ -720,7 +918,7 @@ void TextureEditor::continueStroke(const QPoint& from, const QPoint& to)
   {
     m_strokeUsedColor = pickColor(to) || m_strokeUsedColor;
   }
-  else if (m_strokeTool != PaintTool::Fill)
+  else if (m_strokeTool && m_strokeTool != PaintTool::Fill)
   {
     const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
       return drawLine(document, from, to, strokeColor());
@@ -738,6 +936,11 @@ void TextureEditor::finishStroke()
     {
       setTool(m_previousTool);
     }
+    return;
+  }
+
+  if (!tool)
+  {
     return;
   }
 
@@ -759,14 +962,16 @@ void TextureEditor::finishStroke()
 
 void TextureEditor::cancelStroke()
 {
-  if (std::exchange(m_strokeTool, std::nullopt) == PaintTool::Eyedropper)
+  const auto tool = std::exchange(m_strokeTool, std::nullopt);
+  if (tool == PaintTool::Eyedropper)
   {
     setColor(m_colorBeforeStroke);
-    return;
   }
-
-  m_paintSession.edit(
-    m_materialName, [](auto& document) { return document.cancelStroke(); });
+  else if (tool)
+  {
+    m_paintSession.edit(
+      m_materialName, [](auto& document) { return document.cancelStroke(); });
+  }
 }
 
 RgbaB TextureEditor::strokeColor() const
