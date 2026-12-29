@@ -246,4 +246,24 @@ std::vector<gl::TexturePatch> makeTexturePatches(
   return patches;
 }
 
+img::ImageAlphaDomain alphaDomain(
+  const paint::PaintDocument& document, const paint::PaintRect& rect)
+{
+  const auto pixels = document.flatten(rect);
+
+  auto result = img::ImageAlphaDomain::Opaque;
+  for (auto i = RgbaSize - 1; i < pixels.size(); i += RgbaSize)
+  {
+    if (pixels[i] == 0)
+    {
+      result = img::ImageAlphaDomain::Binary;
+    }
+    else if (pixels[i] < 255)
+    {
+      return img::ImageAlphaDomain::Graduated;
+    }
+  }
+  return result;
+}
+
 } // namespace tb::ui

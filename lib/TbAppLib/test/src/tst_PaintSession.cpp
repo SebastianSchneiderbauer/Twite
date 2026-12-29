@@ -309,6 +309,49 @@ TEST_CASE("PaintSession")
       CHECK(!session.isModified("wall"));
     }
 
+    SECTION("erased pixels turn the texture into a cut-out")
+    {
+      const auto Clear = RgbaB{0, 0, 0, 0};
+      processResources();
+      REQUIRE(session.open("wall").is_success());
+      REQUIRE(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Opaque);
+
+      SECTION("during the stroke")
+      {
+        session.edit("wall", [&](auto& paintDocument) {
+          paintDocument.beginStroke(0);
+          return paintDocument.draw(
+            [&](auto& image) { return image.setPixel(2, 1, Clear); });
+        });
+        CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Binary);
+
+        session.edit("wall", [&](auto& paintDocument) {
+          return paintDocument.draw(
+            [&](auto& image) { return image.setPixel(2, 1, Red); });
+        });
+        session.edit("wall", [](auto& paintDocument) {
+          paintDocument.endStroke();
+          return paint::PaintRect{};
+        });
+        CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Opaque);
+      }
+
+      SECTION("until it's undone")
+      {
+        session.edit("wall", paintPixel(2, 1, Clear));
+        CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Binary);
+        session.edit("wall", undo);
+        CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Opaque);
+      }
+
+      SECTION("translucent pixels blend instead")
+      {
+        session.edit("wall", paintPixel(3, 1, RgbaB{255, 0, 0, 128}));
+        session.edit("wall", paintPixel(2, 1, Clear));
+        CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Graduated);
+      }
+    }
+
     SECTION("changes made before the texture is loaded show up later")
     {
       REQUIRE(wall().texture() == nullptr);

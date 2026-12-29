@@ -35,6 +35,8 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+
 namespace tb::ui
 {
 namespace
@@ -50,6 +52,29 @@ bool canShow(const gl::Texture& texture, const paint::PaintDocument& document)
   return !gl::isCompressedFormat(texture.format())
          && texture.width() == size_t(document.width())
          && texture.height() == size_t(document.height());
+}
+
+/** Lets erased pixels show up as holes, like they do once the texture is saved. */
+void updateAlphaDomain(
+  gl::Texture& texture,
+  const paint::PaintDocument& document,
+  const paint::PaintRect& rect)
+{
+  if (gl::bytesPerPixelForFormat(texture.format()) != 4)
+  {
+    return;
+  }
+
+  if (!document.strokeActive())
+  {
+    texture.setAlphaDomain(alphaDomain(document, document.bounds()));
+  }
+  else if (!rect.empty())
+  {
+    // Checking all pixels during a stroke could be slow, so this can only add
+    // transparency
+    texture.setAlphaDomain(std::max(texture.alphaDomain(), alphaDomain(document, rect)));
+  }
 }
 
 } // namespace
@@ -136,18 +161,16 @@ Result<paint::PaintDocument> PaintSession::loadPaintDocument(
 void PaintSession::updateTexture(
   const std::string& materialName, Entry& entry, const paint::PaintRect& rect)
 {
-  if (rect.empty())
-  {
-    return;
-  }
-
   auto* material =
     m_document.map().assetManager().materialManager().material(materialName);
   auto* texture = gl::getTexture(material);
   if (!texture)
   {
-    // The whole document is applied once the texture is there
-    entry.textureResourceId = std::nullopt;
+    if (!rect.empty())
+    {
+      // The whole document is applied once the texture is there
+      entry.textureResourceId = std::nullopt;
+    }
     return;
   }
 
@@ -160,6 +183,7 @@ void PaintSession::updateTexture(
     {
       texture->queuePatch(std::move(patch));
     }
+    updateAlphaDomain(*texture, entry.document, rect);
   }
 }
 

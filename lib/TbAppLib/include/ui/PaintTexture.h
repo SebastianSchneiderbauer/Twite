@@ -22,6 +22,7 @@
 #include "base/Result.h"
 #include "gl/MiniGl.h"
 #include "gl/Texture.h"
+#include "img/ImageAlphaDomain.h"
 #include "paint/PaintImage.h"
 #include "paint/PaintRect.h"
 
@@ -54,5 +55,9 @@ std::vector<gl::TexturePatch> makeTexturePatches(
   const paint::PaintRect& rect,
   GLenum format,
   size_t mipLevelCount);
+
+/** Classifies the transparency of a rectangle that lies within the paint document. */
+img::ImageAlphaDomain alphaDomain(
+  const paint::PaintDocument& document, const paint::PaintRect& rect);
 
 } // namespace tb::ui
