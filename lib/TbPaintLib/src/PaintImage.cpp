@@ -27,6 +27,7 @@
 
 #include "kd/contracts.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <utility>
 
@@ -79,6 +80,52 @@ std::unique_ptr<doc::Image> createImage(const int width, const int height)
   contract_pre(height > 0);
 
   return std::unique_ptr<doc::Image>{doc::Image::create(doc::IMAGE_RGB, width, height)};
+}
+
+
+/** The parts of the rectangle that lie within the bounds, after wrapping if needed. */
+std::vector<PaintRect> pieces(
+  const PaintRect& rect, const PaintRect& bounds, const bool wrap)
+{
+  auto result = std::vector<PaintRect>{};
+  if (rect.empty())
+  {
+    return result;
+  }
+
+  if (!wrap)
+  {
+    if (const auto piece = intersect(rect, bounds); !piece.empty())
+    {
+      result.push_back(piece);
+    }
+    return result;
+  }
+
+  // Start and length of the parts along one axis
+  const auto split = [](const int start, const int length, const int size) {
+    if (length >= size)
+    {
+      return std::vector<std::pair<int, int>>{{0, size}};
+    }
+    const auto first = wrapPosition(start, size);
+    const auto firstLength = std::min(length, size - first);
+    auto parts = std::vector<std::pair<int, int>>{{first, firstLength}};
+    if (firstLength < length)
+    {
+      parts.emplace_back(0, length - firstLength);
+    }
+    return parts;
+  };
+
+  for (const auto& [y, height] : split(rect.y, rect.height, bounds.height))
+  {
+    for (const auto& [x, width] : split(rect.x, rect.width, bounds.width))
+    {
+      result.push_back({x, y, width, height});
+    }
+  }
+  return result;
 }
 
 } // namespace
@@ -194,43 +241,110 @@ PaintRect PaintImage::drawLine(
     changed = merge(changed, setPixel(x, y, color));
   };
 
-  doc::algo_line(x1, y1, x2, y2, [&](const int lineX, const int lineY) {
-    const auto x = options.wrap ? wrapPosition(lineX, width()) : lineX;
-    const auto y = options.wrap ? wrapPosition(lineY, height()) : lineY;
-
+  doc::algo_line(x1, y1, x2, y2, [&](const int x, const int y) {
     // Mirroring the ends of the line instead could round differently
-    const auto mirroredX = width() - 1 - x;
-    const auto mirroredY = height() - 1 - y;
-    draw(x, y);
-    if (options.mirrorX)
-    {
-      draw(mirroredX, y);
-    }
-    if (options.mirrorY)
-    {
-      draw(x, mirroredY);
-    }
-    if (options.mirrorX && options.mirrorY)
-    {
-      draw(mirroredX, mirroredY);
-    }
+    forEachStrokePosition(x, y, width(), height(), options, draw);
   });
   return changed;
 }
 
-PaintRect PaintImage::fillRect(const PaintRect& rect, const RgbaB& color)
+PaintRect PaintImage::fillRect(
+  const PaintRect& rect, const RgbaB& color, const StrokeOptions& options)
 {
-  const auto clipped = intersect(rect, bounds());
-  if (!clipped.empty())
-  {
+  auto changed = PaintRect{};
+  const auto fill = [&](const PaintRect& piece) {
     m_image->fillRect(
-      clipped.x,
-      clipped.y,
-      clipped.x + clipped.width - 1,
-      clipped.y + clipped.height - 1,
+      piece.x,
+      piece.y,
+      piece.x + piece.width - 1,
+      piece.y + piece.height - 1,
       toDocColor(color));
+    changed = merge(changed, piece);
+  };
+
+  for (const auto& piece : pieces(rect, bounds(), options.wrap))
+  {
+    const auto mirroredX = width() - piece.x - piece.width;
+    const auto mirroredY = height() - piece.y - piece.height;
+    fill(piece);
+    if (options.mirrorX)
+    {
+      fill({mirroredX, piece.y, piece.width, piece.height});
+    }
+    if (options.mirrorY)
+    {
+      fill({piece.x, mirroredY, piece.width, piece.height});
+    }
+    if (options.mirrorX && options.mirrorY)
+    {
+      fill({mirroredX, mirroredY, piece.width, piece.height});
+    }
   }
-  return clipped;
+  return changed;
+}
+
+PaintRect PaintImage::drawRect(
+  const PaintRect& rect, const RgbaB& color, const StrokeOptions& options)
+{
+  if (rect.empty())
+  {
+    return {};
+  }
+
+  const auto right = rect.x + rect.width - 1;
+  const auto bottom = rect.y + rect.height - 1;
+  auto changed = fillRect({rect.x, rect.y, rect.width, 1}, color, options);
+  changed = merge(changed, fillRect({rect.x, bottom, rect.width, 1}, color, options));
+  changed = merge(changed, fillRect({rect.x, rect.y, 1, rect.height}, color, options));
+  return merge(changed, fillRect({right, rect.y, 1, rect.height}, color, options));
+}
+
+PaintRect PaintImage::copyFrom(
+  const PaintImage& other, const PaintRect& rect, const bool wrap)
+{
+  contract_pre(other.bounds() == bounds());
+
+  auto changed = PaintRect{};
+  for (const auto& piece : pieces(rect, bounds(), wrap))
+  {
+    setPixels(piece, other.pixels(piece));
+    changed = merge(changed, piece);
+  }
+  return changed;
+}
+
+PaintRect PaintImage::drawImage(
+  const PaintImage& image, const int x, const int y, const bool wrap)
+{
+  const auto left = wrap ? wrapPosition(x, width()) : x;
+  const auto top = wrap ? wrapPosition(y, height()) : y;
+
+  auto changed = PaintRect{};
+  // The image can cross the right and the bottom edge, and comes back on the other side
+  for (auto offsetY = 0; offsetY == 0 || (wrap && top + image.height() > offsetY);
+       offsetY += height())
+  {
+    for (auto offsetX = 0; offsetX == 0 || (wrap && left + image.width() > offsetX);
+         offsetX += width())
+    {
+      const auto target = intersect(
+        PaintRect{left - offsetX, top - offsetY, image.width(), image.height()},
+        bounds());
+      if (!target.empty())
+      {
+        const auto source = PaintRect{
+          target.x - left + offsetX,
+          target.y - top + offsetY,
+          target.width,
+          target.height};
+        auto blended = pixels(target);
+        image.blendOver(blended, source, 255);
+        setPixels(target, blended);
+        changed = merge(changed, target);
+      }
+    }
+  }
+  return changed;
 }
 
 PaintRect PaintImage::floodFill(
@@ -372,6 +486,34 @@ void PaintImage::blendOver(
         bytes,
         doc::rgba_blender_normal(readPixel(bytes), m_image->getPixel(x, y), opacity));
     }
+  }
+}
+
+void forEachStrokePosition(
+  const int x,
+  const int y,
+  const int width,
+  const int height,
+  const StrokeOptions& options,
+  const std::function<void(int, int)>& function)
+{
+  const auto startX = options.wrap ? wrapPosition(x, width) : x;
+  const auto startY = options.wrap ? wrapPosition(y, height) : y;
+  const auto mirroredX = width - 1 - startX;
+  const auto mirroredY = height - 1 - startY;
+
+  function(startX, startY);
+  if (options.mirrorX)
+  {
+    function(mirroredX, startY);
+  }
+  if (options.mirrorY)
+  {
+    function(startX, mirroredY);
+  }
+  if (options.mirrorX && options.mirrorY)
+  {
+    function(mirroredX, mirroredY);
   }
 }
 

@@ -225,7 +225,25 @@ PaintRect PaintDocument::draw(const std::function<PaintRect(PaintImage&)>& draw)
   return changed;
 }
 
-void PaintDocument::endStroke()
+PaintRect PaintDocument::redraw(const std::function<PaintRect(PaintImage&)>& draw)
+{
+  contract_pre(strokeActive());
+
+  const auto restored = std::exchange(m_stroke->changed, PaintRect{});
+  m_stroke->image->copyFrom(m_stroke->original, restored);
+  return merge(restored, this->draw(draw));
+}
+
+PaintRect PaintDocument::restorePixel(const int x, const int y)
+{
+  contract_pre(strokeActive());
+
+  return bounds().contains(x, y)
+           ? m_stroke->image->setPixel(x, y, m_stroke->original.pixel(x, y))
+           : PaintRect{};
+}
+
+bool PaintDocument::endStroke()
 {
   contract_pre(strokeActive());
 
@@ -235,7 +253,9 @@ void PaintDocument::endStroke()
   if (before != after)
   {
     addStep(PixelStep{stroke.image, stroke.changed, std::move(before), std::move(after)});
+    return true;
   }
+  return false;
 }
 
 PaintRect PaintDocument::cancelStroke()

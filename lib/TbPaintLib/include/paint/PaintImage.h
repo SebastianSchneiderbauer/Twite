@@ -22,6 +22,7 @@
 #include "base/Color.h"
 #include "paint/PaintRect.h"
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -93,7 +94,21 @@ public:
     int y2,
     const RgbaB& color,
     const StrokeOptions& options = {});
-  PaintRect fillRect(const PaintRect& rect, const RgbaB& color);
+  PaintRect fillRect(
+    const PaintRect& rect, const RgbaB& color, const StrokeOptions& options = {});
+
+  /** Draws the outer pixels of the given rectangle. */
+  PaintRect drawRect(
+    const PaintRect& rect, const RgbaB& color, const StrokeOptions& options = {});
+
+  /** Replaces the given rectangle with the same pixels of an image of the same size. */
+  PaintRect copyFrom(const PaintImage& other, const PaintRect& rect, bool wrap = false);
+
+  /**
+   * Blends an image over this one. The position is the one of its top left corner, and
+   * can lie outside of this image.
+   */
+  PaintRect drawImage(const PaintImage& image, int x, int y, bool wrap = false);
 
   /**
    * Fills the connected area around the given position whose colour matches the colour at
@@ -114,6 +129,18 @@ private:
   PaintRect fillArea(int x, int y, const RgbaB& color, int tolerance);
   PaintRect fillWrappedArea(int x, int y, const RgbaB& color, int tolerance);
 };
+
+/**
+ * Calls the function with every position at which a stroke draws when it's at the given
+ * position. A position can lie outside of the image, or come up more than once.
+ */
+void forEachStrokePosition(
+  int x,
+  int y,
+  int width,
+  int height,
+  const StrokeOptions& options,
+  const std::function<void(int, int)>& function);
 
 /** The position within the size at which a repeated image shows the given position. */
 int wrapPosition(int position, int size);

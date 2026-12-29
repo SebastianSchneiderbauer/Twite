@@ -324,6 +324,22 @@ TEST_CASE("PaintImage")
     }
   }
 
+  SECTION("drawRect")
+  {
+    auto image = PaintImage{5, 4};
+    CHECK(image.drawRect({1, 0, 4, 4}, Red) == PaintRect{1, 0, 4, 4});
+    CHECK(shape(image, Red) == Shape{".####", ".#..#", ".#..#", ".####"});
+    CHECK(image.drawRect({}, Red).empty());
+
+    image = PaintImage{5, 4};
+    image.drawRect({3, 1, 4, 3}, Red, {.wrap = true});
+    CHECK(shape(image, Red) == Shape{".....", "##.##", ".#.#.", "##.##"});
+
+    image = PaintImage{5, 4};
+    image.fillRect({0, 0, 2, 1}, Red, {.mirrorX = true, .mirrorY = true});
+    CHECK(shape(image, Red) == Shape{"##.##", ".....", ".....", "##.##"});
+  }
+
   SECTION("blendOver")
   {
     auto image = PaintImage{2, 1};

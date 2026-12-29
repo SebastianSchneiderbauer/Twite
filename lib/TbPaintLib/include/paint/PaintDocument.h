@@ -151,8 +151,20 @@ public:
   /** Draws on the layer of the current stroke. The function returns what it changed. */
   PaintRect draw(const std::function<PaintRect(PaintImage&)>& draw);
 
-  /** Adds the stroke to the undo history unless it left all pixels as they were. */
-  void endStroke();
+  /**
+   * Restores the pixels from before the stroke and draws again, for shapes that change
+   * until the stroke ends.
+   */
+  PaintRect redraw(const std::function<PaintRect(PaintImage&)>& draw);
+
+  /** Restores one pixel from before the stroke. It can lie outside of the document. */
+  PaintRect restorePixel(int x, int y);
+
+  /**
+   * Adds the stroke to the undo history unless it left all pixels as they were. Returns
+   * whether it was added.
+   */
+  bool endStroke();
 
   /** Restores the pixels from before the stroke. */
   PaintRect cancelStroke();

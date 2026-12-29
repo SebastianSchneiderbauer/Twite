@@ -41,20 +41,24 @@ add_library(TbPaintLib STATIC)
 
 target_sources(TbPaintLib
   PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/FreehandStroke.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ImportImage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintDocument.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintImage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintPalette.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintRect.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintSelection.cpp
 
   PUBLIC FILE_SET headers TYPE HEADERS
     BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include
     FILES
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/FreehandStroke.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/ImportImage.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintDocument.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintImage.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintPalette.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintRect.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintSelection.h
 )
 
 target_link_libraries(TbPaintLib
