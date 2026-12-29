@@ -20,9 +20,12 @@
 #include "ui/TextureEditor.h"
 
 #include <QDataStream>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIODevice>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QScrollArea>
 #include <QStackedLayout>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -32,32 +35,59 @@
 #include "mdl/Map.h"
 #include "mdl/MaterialManager.h"
 #include "paint/PaintDocument.h"
+#include "paint/PaintPalette.h"
 #include "ui/ColorButton.h"
+#include "ui/ColorTable.h"
 #include "ui/MapDocument.h"
 #include "ui/PaintCanvas.h"
 #include "ui/PaintSession.h"
 #include "ui/ViewConstants.h"
 
+#include "kd/ranges/contains.h"
 #include "kd/result.h"
+
+#include <utility>
 
 namespace tb::ui
 {
 namespace
 {
 
-paint::PaintRect drawLine(
-  paint::PaintDocument& document,
-  const QPoint& from,
-  const QPoint& to,
-  const QColor& color)
+constexpr auto MaxPaletteSize = size_t(256);
+constexpr auto PaletteCellSize = 14;
+constexpr auto PaletteHeight = 82;
+
+RgbaB toRgba(const QColor& color)
 {
-  const auto rgba = RgbaB{
+  return RgbaB{
     uint8_t(color.red()),
     uint8_t(color.green()),
     uint8_t(color.blue()),
     uint8_t(color.alpha())};
+}
+
+QColor toQColor(const RgbaB& color)
+{
+  return {
+    color.get<ColorChannel::r>(),
+    color.get<ColorChannel::g>(),
+    color.get<ColorChannel::b>(),
+    color.get<ColorChannel::a>()};
+}
+
+QColor opaque(const QColor& color)
+{
+  return QColor{color.rgb()};
+}
+
+paint::PaintRect drawLine(
+  paint::PaintDocument& document,
+  const QPoint& from,
+  const QPoint& to,
+  const RgbaB& color)
+{
   return document.draw([&](auto& image) {
-    return image.drawLine(from.x(), from.y(), to.x(), to.y(), rgba);
+    return image.drawLine(from.x(), from.y(), to.x(), to.y(), color);
   });
 }
 
@@ -84,9 +114,28 @@ PaintCanvas& TextureEditor::canvas()
   return *m_canvas;
 }
 
+const QColor& TextureEditor::color() const
+{
+  return m_color;
+}
+
 void TextureEditor::setColor(const QColor& color)
 {
   m_colorButton->setColor(color);
+}
+
+PaintTool TextureEditor::tool() const
+{
+  return m_toolBar->tool();
+}
+
+void TextureEditor::setTool(const PaintTool tool)
+{
+  m_toolBar->setTool(tool);
+  if (tool != PaintTool::Eyedropper)
+  {
+    m_previousTool = tool;
+  }
 }
 
 bool TextureEditor::canUndo() const
@@ -150,6 +199,34 @@ void TextureEditor::showEvent(QShowEvent* event)
   updateMaterial();
 }
 
+void TextureEditor::keyPressEvent(QKeyEvent* event)
+{
+  // The canvas passes on the keys that it doesn't use
+  if (
+    event->modifiers() == Qt::NoModifier && !m_canvas->strokeActive()
+    && !m_materialName.empty())
+  {
+    switch (event->key())
+    {
+    case Qt::Key_B:
+      setTool(PaintTool::Pencil);
+      return;
+    case Qt::Key_E:
+      setTool(PaintTool::Eraser);
+      return;
+    case Qt::Key_I:
+      setTool(PaintTool::Eyedropper);
+      return;
+    case Qt::Key_G:
+      setTool(PaintTool::Fill);
+      return;
+    default:
+      break;
+    }
+  }
+  QWidget::keyPressEvent(event);
+}
+
 void TextureEditor::createGui()
 {
   m_nameLabel = new QLabel{};
@@ -158,8 +235,10 @@ void TextureEditor::createGui()
   m_nameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   m_nameLabel->setTextFormat(Qt::PlainText);
 
+  m_toolBar = new PaintToolBar{};
+
   m_colorButton = new ColorButton{};
-  m_colorButton->setToolTip(tr("Pencil color"));
+  m_colorButton->setToolTip(tr("Color"));
   m_colorButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
 
   m_zoomButton = new QToolButton{};
@@ -177,6 +256,18 @@ void TextureEditor::createGui()
   m_messageLabel->setTextFormat(Qt::PlainText);
   m_messageLabel->setMargin(LayoutConstants::DialogOuterMargin);
 
+  m_colorTable = new ColorTable{PaletteCellSize};
+  m_colorTable->setObjectName("TextureEditor_Palette");
+
+  // The height is fixed so that the canvas doesn't move when a colour is added
+  m_palettePanel = new QScrollArea{};
+  m_palettePanel->setWidget(m_colorTable);
+  m_palettePanel->setWidgetResizable(true);
+  m_palettePanel->setFrameShape(QFrame::NoFrame);
+  m_palettePanel->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  m_palettePanel->setFocusPolicy(Qt::NoFocus);
+  m_palettePanel->setFixedHeight(PaletteHeight);
+
   auto* headerLayout = new QHBoxLayout{};
   headerLayout->setContentsMargins(
     LayoutConstants::WideHMargin,
@@ -185,6 +276,7 @@ void TextureEditor::createGui()
     LayoutConstants::MediumVMargin);
   headerLayout->setSpacing(LayoutConstants::WideHMargin);
   headerLayout->addWidget(m_nameLabel, 1);
+  headerLayout->addWidget(m_toolBar);
   headerLayout->addWidget(m_colorButton);
   headerLayout->addWidget(m_zoomButton);
 
@@ -200,12 +292,24 @@ void TextureEditor::createGui()
   layout->setSpacing(0);
   layout->addWidget(m_header);
   layout->addLayout(m_contentLayout, 1);
+  layout->addWidget(m_palettePanel);
   setLayout(layout);
 
   connect(m_colorButton, &ColorButton::colorChanged, this, [&](const auto& color) {
     m_color = color;
+    updatePaletteSelection();
   });
   m_colorButton->setColor(m_color);
+
+  connect(m_colorTable, &ColorTable::colorTableSelected, this, [&](const auto& color) {
+    setColor(color);
+    m_canvas->setFocus();
+  });
+  connect(m_toolBar, &PaintToolBar::toolClicked, this, [&]() {
+    setTool(m_toolBar->tool());
+    // So that the shortcuts of the canvas work from now on
+    m_canvas->setFocus();
+  });
 
   connect(m_zoomButton, &QToolButton::clicked, m_canvas, &PaintCanvas::zoomToFit);
   connect(m_canvas, &PaintCanvas::zoomChanged, this, &TextureEditor::updateZoom);
@@ -232,6 +336,14 @@ void TextureEditor::connectObservers()
         m_canvas->documentDidChange(rect);
         updateName();
         emit undoStateChanged();
+
+        if (
+          rect == changedDocument.bounds() && !changedDocument.canUndo()
+          && !changedDocument.canRedo() && !changedDocument.strokeActive())
+        {
+          // The document was loaded again
+          updatePalette();
+        }
       }
     });
 }
@@ -270,8 +382,10 @@ void TextureEditor::updateMaterial()
     m_materialName = materialName;
     m_canvas->setDocument(document);
     m_header->show();
+    m_palettePanel->show();
     m_contentLayout->setCurrentWidget(m_canvas);
     updateName();
+    updatePalette();
     emit undoStateChanged();
   }) | kdl::transform_error([&](const auto& e) {
     showMessage(
@@ -294,6 +408,7 @@ void TextureEditor::closeMaterial()
 void TextureEditor::showMessage(const QString& message)
 {
   m_header->hide();
+  m_palettePanel->hide();
   m_messageLabel->setText(message);
   m_contentLayout->setCurrentWidget(m_messageLabel);
 }
@@ -311,33 +426,130 @@ void TextureEditor::updateZoom()
   m_zoomButton->setText(tr("%1%").arg(qRound(m_canvas->zoom() * 100.0)));
 }
 
+void TextureEditor::updatePalette()
+{
+  m_colors.clear();
+  if (const auto* document = paintDocument())
+  {
+    const auto pixels = document->flatten(document->bounds());
+    for (const auto& color : paint::makePalette(pixels, MaxPaletteSize))
+    {
+      m_colors.push_back(toQColor(color));
+    }
+  }
+  m_colorTable->setColors(m_colors);
+  updatePaletteSelection();
+}
+
+void TextureEditor::updatePaletteSelection()
+{
+  m_colorTable->setSelection({opaque(m_color)});
+}
+
 void TextureEditor::startStroke(const QPoint& pixel)
 {
-  m_paintSession.edit(m_materialName, [&](auto& document) {
+  m_colorBeforeStroke = m_color;
+  m_strokeUsedColor = false;
+  m_strokeTool = QGuiApplication::keyboardModifiers() & Qt::AltModifier
+                   ? PaintTool::Eyedropper
+                   : m_toolBar->tool();
+
+  if (m_strokeTool == PaintTool::Eyedropper)
+  {
+    m_strokeUsedColor = pickColor(pixel);
+    return;
+  }
+
+  const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
     document.beginStroke(document.layers().size() - 1);
-    return drawLine(document, pixel, pixel, m_color);
+    if (m_strokeTool == PaintTool::Fill)
+    {
+      return document.draw([&](auto& image) {
+        return image.floodFill(pixel.x(), pixel.y(), toRgba(m_color));
+      });
+    }
+    return drawLine(document, pixel, pixel, strokeColor());
   });
+  m_strokeUsedColor = !rect.empty();
 }
 
 void TextureEditor::continueStroke(const QPoint& from, const QPoint& to)
 {
-  m_paintSession.edit(m_materialName, [&](auto& document) {
-    return drawLine(document, from, to, m_color);
-  });
+  if (m_strokeTool == PaintTool::Eyedropper)
+  {
+    m_strokeUsedColor = pickColor(to) || m_strokeUsedColor;
+  }
+  else if (m_strokeTool != PaintTool::Fill)
+  {
+    const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
+      return drawLine(document, from, to, strokeColor());
+    });
+    m_strokeUsedColor = m_strokeUsedColor || !rect.empty();
+  }
 }
 
 void TextureEditor::finishStroke()
 {
+  const auto tool = std::exchange(m_strokeTool, std::nullopt);
+  if (tool == PaintTool::Eyedropper)
+  {
+    if (m_strokeUsedColor && m_toolBar->tool() == PaintTool::Eyedropper)
+    {
+      setTool(m_previousTool);
+    }
+    return;
+  }
+
   m_paintSession.edit(m_materialName, [](auto& document) {
     document.endStroke();
     return paint::PaintRect{};
   });
+
+  const auto color = opaque(m_color);
+  if (
+    tool != PaintTool::Eraser && m_strokeUsedColor && m_color.alpha() > 0
+    && !kdl::ranges::contains(m_colors, color))
+  {
+    m_colors.push_back(color);
+    m_colorTable->setColors(m_colors);
+    updatePaletteSelection();
+  }
 }
 
 void TextureEditor::cancelStroke()
 {
+  if (std::exchange(m_strokeTool, std::nullopt) == PaintTool::Eyedropper)
+  {
+    setColor(m_colorBeforeStroke);
+    return;
+  }
+
   m_paintSession.edit(
     m_materialName, [](auto& document) { return document.cancelStroke(); });
+}
+
+RgbaB TextureEditor::strokeColor() const
+{
+  return m_strokeTool == PaintTool::Eraser ? RgbaB{0, 0, 0, 0} : toRgba(m_color);
+}
+
+/** Returns false if there is no colour at the given pixel. */
+bool TextureEditor::pickColor(const QPoint& pixel)
+{
+  const auto* document = paintDocument();
+  if (!document->bounds().contains(pixel.x(), pixel.y()))
+  {
+    return false;
+  }
+
+  const auto pixels = document->flatten({pixel.x(), pixel.y(), 1, 1});
+  if (pixels[3] == 0)
+  {
+    return false;
+  }
+
+  setColor(QColor{pixels[0], pixels[1], pixels[2], pixels[3]});
+  return true;
 }
 
 } // namespace tb::ui

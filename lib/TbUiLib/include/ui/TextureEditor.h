@@ -22,11 +22,16 @@
 #include <QColor>
 #include <QWidget>
 
+#include "base/Color.h"
 #include "base/NotifierConnection.h"
+#include "ui/PaintToolBar.h"
 
+#include <optional>
 #include <string>
+#include <vector>
 
 class QLabel;
+class QScrollArea;
 class QPoint;
 class QStackedLayout;
 class QToolButton;
@@ -39,6 +44,7 @@ class PaintDocument;
 namespace tb::ui
 {
 class ColorButton;
+class ColorTable;
 class MapDocument;
 class PaintCanvas;
 class PaintSession;
@@ -61,12 +67,26 @@ private:
 
   QColor m_color = Qt::white;
 
+  // The colours of the texture when it was opened, and those that were used since
+  std::vector<QColor> m_colors;
+
+  // The tool of the current stroke, which can differ from the selected tool
+  std::optional<PaintTool> m_strokeTool;
+  bool m_strokeUsedColor = false;
+  QColor m_colorBeforeStroke;
+
+  // The eyedropper gives way to this tool after picking a colour
+  PaintTool m_previousTool = PaintTool::Pencil;
+
   QWidget* m_header = nullptr;
   QLabel* m_nameLabel = nullptr;
+  PaintToolBar* m_toolBar = nullptr;
   ColorButton* m_colorButton = nullptr;
   QToolButton* m_zoomButton = nullptr;
   PaintCanvas* m_canvas = nullptr;
   QLabel* m_messageLabel = nullptr;
+  ColorTable* m_colorTable = nullptr;
+  QScrollArea* m_palettePanel = nullptr;
   QStackedLayout* m_contentLayout = nullptr;
 
   NotifierConnection m_notifierConnection;
@@ -79,7 +99,11 @@ public:
   const std::string& materialName() const;
   PaintCanvas& canvas();
 
+  const QColor& color() const;
   void setColor(const QColor& color);
+
+  PaintTool tool() const;
+  void setTool(PaintTool tool);
 
   bool canUndo() const;
   bool canRedo() const;
@@ -96,6 +120,7 @@ signals:
 
 protected:
   void showEvent(QShowEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
 
 private:
   void createGui();
@@ -108,11 +133,16 @@ private:
   void showMessage(const QString& message);
   void updateName();
   void updateZoom();
+  void updatePalette();
+  void updatePaletteSelection();
 
   void startStroke(const QPoint& pixel);
   void continueStroke(const QPoint& from, const QPoint& to);
   void finishStroke();
   void cancelStroke();
+
+  RgbaB strokeColor() const;
+  bool pickColor(const QPoint& pixel);
 };
 
 } // namespace tb::ui

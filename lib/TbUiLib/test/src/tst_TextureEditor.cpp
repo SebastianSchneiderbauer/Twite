@@ -18,6 +18,7 @@
  */
 
 #include <QLabel>
+#include <QToolButton>
 #include <QtTest/QTest>
 
 #include "fs/TestEnvironment.h"
@@ -32,6 +33,7 @@
 #include "ui/AppController.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
+#include "ui/ColorTable.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewBase.h"
 #include "ui/MapWindow.h"
@@ -217,6 +219,125 @@ TEST_CASE("TextureEditor")
         QTest::mouseRelease(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
         CHECK(editor.canUndo());
         CHECK(!editor.canRedo());
+      }
+
+      SECTION("eraser")
+      {
+        QTest::keyClick(&canvas, Qt::Key_E);
+        CHECK(editor.tool() == PaintTool::Eraser);
+
+        drag(canvas, from, positionOf(canvas, 2, 1));
+        CHECK(pixel(paintDocument, 1, 1) == RgbaB{0, 0, 0, 0});
+        CHECK(pixel(paintDocument, 2, 1) == RgbaB{0, 0, 0, 0});
+        CHECK(pixel(paintDocument, 3, 1) == Red);
+
+        editor.undo();
+        CHECK(pixel(paintDocument, 1, 1) == Red);
+      }
+
+      SECTION("fill")
+      {
+        QTest::keyClick(&canvas, Qt::Key_G);
+        editor.setColor(QColor{0, 255, 0});
+        const auto Green = RgbaB{0, 255, 0, 255};
+
+        // dragging doesn't fill anything else
+        drag(canvas, from, positionOf(canvas, 6, 3));
+        CHECK(pixel(paintDocument, 1, 1) == Green);
+        CHECK(pixel(paintDocument, 4, 1) == Green);
+        CHECK(pixel(paintDocument, 5, 1) == Blue);
+        CHECK(pixel(paintDocument, 6, 3) == Blue);
+
+        editor.undo();
+        CHECK(pixel(paintDocument, 4, 1) == Red);
+      }
+
+      SECTION("eyedropper")
+      {
+        QTest::keyClick(&canvas, Qt::Key_E);
+        QTest::keyClick(&canvas, Qt::Key_I);
+
+        SECTION("picks a colour and returns to the previous tool")
+        {
+          QTest::mousePress(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
+          CHECK(editor.color() == QColor{0, 0, 255});
+          CHECK(editor.tool() == PaintTool::Eyedropper);
+
+          QTest::mouseRelease(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
+          CHECK(editor.tool() == PaintTool::Eraser);
+          CHECK(pixel(paintDocument, 6, 3) == Blue);
+        }
+
+        SECTION("ignores what is outside of the texture")
+        {
+          drag(canvas, {1, 1}, {2, 2});
+          CHECK(editor.color() == QColor{255, 0, 0});
+          CHECK(editor.tool() == PaintTool::Eyedropper);
+        }
+
+        SECTION("Escape restores the colour")
+        {
+          QTest::mousePress(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
+          QTest::keyClick(&canvas, Qt::Key_Escape);
+          CHECK(editor.color() == QColor{255, 0, 0});
+          CHECK(pixel(paintDocument, 1, 1) == Red);
+        }
+      }
+
+      SECTION("Alt picks a colour with any tool")
+      {
+        const auto position = positionOf(canvas, 6, 3);
+        QTest::mousePress(&canvas, Qt::LeftButton, Qt::AltModifier, position);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, Qt::AltModifier, position);
+        CHECK(editor.color() == QColor{0, 0, 255});
+        CHECK(editor.tool() == PaintTool::Pencil);
+        CHECK(pixel(paintDocument, 6, 3) == Blue);
+      }
+
+      SECTION("tool buttons")
+      {
+        const auto buttons =
+          editor.findChild<PaintToolBar*>()->findChildren<QToolButton*>();
+        REQUIRE(buttons.size() == 4);
+
+        buttons[1]->click();
+        CHECK(editor.tool() == PaintTool::Eraser);
+
+        // This is how assistive technology presses a button
+        buttons[2]->toggle();
+        CHECK(editor.tool() == PaintTool::Eyedropper);
+
+        // The eyedropper returns to the eraser, and the buttons follow
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, from);
+        CHECK(editor.tool() == PaintTool::Eraser);
+        CHECK(buttons[1]->isChecked());
+        CHECK(!buttons[2]->isChecked());
+      }
+
+      SECTION("keys don't change the tool during a stroke")
+      {
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, from);
+        QTest::keyClick(&canvas, Qt::Key_E);
+        CHECK(editor.tool() == PaintTool::Pencil);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, from);
+      }
+
+      SECTION("palette")
+      {
+        auto* colorTable = editor.findChild<ColorTable*>("TextureEditor_Palette");
+        REQUIRE(colorTable != nullptr);
+        CHECK(colorTable->isVisible());
+
+        // The colour of the texture comes first, then the colour that was drawn with
+        QTest::mouseClick(colorTable, Qt::LeftButton, {}, {5, 5});
+        CHECK(editor.color() == QColor{0, 0, 255});
+        QTest::mouseClick(colorTable, Qt::LeftButton, {}, {5 + 16, 5});
+        CHECK(editor.color() == QColor{255, 0, 0});
+        QTest::mouseClick(colorTable, Qt::LeftButton, {}, {5 + 2 * 16, 5});
+        CHECK(editor.color() == QColor{255, 0, 0});
+
+        map.setCurrentMaterialName("broken");
+        CHECK(!colorTable->isVisible());
       }
 
       SECTION("strokes are kept while another texture is shown")
