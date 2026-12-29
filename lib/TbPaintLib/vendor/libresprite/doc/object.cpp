@@ -11,14 +11,13 @@
 #include "doc/object.h"
 
 #include "base/debug.h"
-#include "base/mutex.h"
-#include "base/scoped_lock.h"
 
 #include <map>
+#include <mutex>
 
 namespace doc {
 
-static base::mutex mutex;
+static std::mutex mutex;
 static ObjectId newId = 0;
 // TODO Profile this and see if an unordered_map is better
 static std::map<ObjectId, Object*> objects;
@@ -53,7 +52,7 @@ const ObjectId Object::id() const
   // The first time the ID is request, we store the object in the
   // "objects" hash table.
   if (!m_id) {
-    base::scoped_unlock hold(mutex);
+    std::lock_guard<std::mutex> hold(mutex);
     m_id = ++newId;
     objects.insert(std::make_pair(m_id, const_cast<Object*>(this)));
   }
@@ -62,7 +61,7 @@ const ObjectId Object::id() const
 
 void Object::setId(ObjectId id)
 {
-  base::scoped_unlock hold(mutex);
+  std::lock_guard<std::mutex> hold(mutex);
 
   if (m_id) {
     auto it = objects.find(m_id);
@@ -87,7 +86,7 @@ void Object::setVersion(ObjectVersion version)
 
 Object* get_object(ObjectId id)
 {
-  base::scoped_unlock hold(mutex);
+  std::lock_guard<std::mutex> hold(mutex);
   auto it = objects.find(id);
   if (it != objects.end())
     return it->second;

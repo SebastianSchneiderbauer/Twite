@@ -194,7 +194,7 @@ void Mask::byColor(const Image *src, int color, int fuzziness)
       LockImageBits<BitmapTraits> dstBits(dst, Image::WriteLock);
       LockImageBits<RgbTraits>::const_iterator src_it = srcBits.begin(), src_end = srcBits.end();
       LockImageBits<BitmapTraits>::iterator dst_it = dstBits.begin();
-#ifdef _DEBUG
+#ifndef NDEBUG
       LockImageBits<BitmapTraits>::iterator dst_end = dstBits.end();
 #endif
       int src_r, src_g, src_b, src_a;
@@ -230,7 +230,7 @@ void Mask::byColor(const Image *src, int color, int fuzziness)
       LockImageBits<BitmapTraits> dstBits(dst, Image::WriteLock);
       LockImageBits<GrayscaleTraits>::const_iterator src_it = srcBits.begin(), src_end = srcBits.end();
       LockImageBits<BitmapTraits>::iterator dst_it = dstBits.begin();
-#ifdef _DEBUG
+#ifndef NDEBUG
       LockImageBits<BitmapTraits>::iterator dst_end = dstBits.end();
 #endif
       int src_k, src_a;
@@ -260,7 +260,7 @@ void Mask::byColor(const Image *src, int color, int fuzziness)
       LockImageBits<BitmapTraits> dstBits(dst, Image::WriteLock);
       LockImageBits<IndexedTraits>::const_iterator src_it = srcBits.begin(), src_end = srcBits.end();
       LockImageBits<BitmapTraits>::iterator dst_it = dstBits.begin();
-#ifdef _DEBUG
+#ifndef NDEBUG
       LockImageBits<BitmapTraits>::iterator dst_end = dstBits.end();
 #endif
       color_t c, min, max;
