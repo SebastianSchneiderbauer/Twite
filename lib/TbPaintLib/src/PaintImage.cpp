@@ -27,6 +27,9 @@
 
 #include "kd/contracts.h"
 
+#include <cstdlib>
+#include <utility>
+
 namespace tb::paint
 {
 namespace
@@ -179,11 +182,38 @@ PaintRect PaintImage::setPixel(const int x, const int y, const RgbaB& color)
 }
 
 PaintRect PaintImage::drawLine(
-  const int x1, const int y1, const int x2, const int y2, const RgbaB& color)
+  const int x1,
+  const int y1,
+  const int x2,
+  const int y2,
+  const RgbaB& color,
+  const StrokeOptions& options)
 {
   auto changed = PaintRect{};
-  doc::algo_line(x1, y1, x2, y2, [&](const int x, const int y) {
+  const auto draw = [&](const int x, const int y) {
     changed = merge(changed, setPixel(x, y, color));
+  };
+
+  doc::algo_line(x1, y1, x2, y2, [&](const int lineX, const int lineY) {
+    const auto x = options.wrap ? wrapPosition(lineX, width()) : lineX;
+    const auto y = options.wrap ? wrapPosition(lineY, height()) : lineY;
+
+    // Mirroring the ends of the line instead could round differently
+    const auto mirroredX = width() - 1 - x;
+    const auto mirroredY = height() - 1 - y;
+    draw(x, y);
+    if (options.mirrorX)
+    {
+      draw(mirroredX, y);
+    }
+    if (options.mirrorY)
+    {
+      draw(x, mirroredY);
+    }
+    if (options.mirrorX && options.mirrorY)
+    {
+      draw(mirroredX, mirroredY);
+    }
   });
   return changed;
 }
@@ -204,13 +234,53 @@ PaintRect PaintImage::fillRect(const PaintRect& rect, const RgbaB& color)
 }
 
 PaintRect PaintImage::floodFill(
-  const int x, const int y, const RgbaB& color, const int tolerance)
+  const int x,
+  const int y,
+  const RgbaB& color,
+  const int tolerance,
+  const StrokeOptions& options)
 {
-  if (!bounds().contains(x, y))
+  const auto startX = options.wrap ? wrapPosition(x, width()) : x;
+  const auto startY = options.wrap ? wrapPosition(y, height()) : y;
+  if (!bounds().contains(startX, startY))
   {
     return {};
   }
 
+  const auto mirroredX = width() - 1 - startX;
+  const auto mirroredY = height() - 1 - startY;
+  auto starts = std::vector<std::pair<int, int>>{{startX, startY}};
+  if (options.mirrorX)
+  {
+    starts.emplace_back(mirroredX, startY);
+  }
+  if (options.mirrorY)
+  {
+    starts.emplace_back(startX, mirroredY);
+  }
+  if (options.mirrorX && options.mirrorY)
+  {
+    starts.emplace_back(mirroredX, mirroredY);
+  }
+
+  auto changed = PaintRect{};
+  for (const auto& [areaX, areaY] : starts)
+  {
+    // The areas can be connected, and then this one is filled already
+    if ((areaX == startX && areaY == startY) || pixel(areaX, areaY) != color)
+    {
+      changed = merge(
+        changed,
+        options.wrap ? fillWrappedArea(areaX, areaY, color, tolerance)
+                     : fillArea(areaX, areaY, color, tolerance));
+    }
+  }
+  return changed;
+}
+
+PaintRect PaintImage::fillArea(
+  const int x, const int y, const RgbaB& color, const int tolerance)
+{
   // Collect the area before drawing. The algorithm compares pixels while it runs, so it
   // must not see the new colour.
   auto spans = std::vector<PaintRect>{};
@@ -235,6 +305,56 @@ PaintRect PaintImage::floodFill(
   return changed;
 }
 
+PaintRect PaintImage::fillWrappedArea(
+  const int x, const int y, const RgbaB& color, const int tolerance)
+{
+  const auto oldColor = m_image->getPixel(x, y);
+  const auto matches = [&](const auto other) {
+    for (auto shift = 0; shift < 32; shift += 8)
+    {
+      const auto difference =
+        int((oldColor >> shift) & 255) - int((other >> shift) & 255);
+      if (std::abs(difference) > tolerance)
+      {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  auto visited = std::vector<bool>(size_t(width()) * size_t(height()), false);
+  auto positions = std::vector<std::pair<int, int>>{};
+  auto changed = PaintRect{};
+
+  // A pixel must be compared before its colour changes, and only once
+  const auto visit = [&](const int neighbourX, const int neighbourY) {
+    const auto wrappedX = wrapPosition(neighbourX, width());
+    const auto wrappedY = wrapPosition(neighbourY, height());
+    const auto index = size_t(wrappedY) * size_t(width()) + size_t(wrappedX);
+    if (!visited[index])
+    {
+      visited[index] = true;
+      if (matches(m_image->getPixel(wrappedX, wrappedY)))
+      {
+        changed = merge(changed, setPixel(wrappedX, wrappedY, color));
+        positions.emplace_back(wrappedX, wrappedY);
+      }
+    }
+  };
+
+  visit(x, y);
+  while (!positions.empty())
+  {
+    const auto [areaX, areaY] = positions.back();
+    positions.pop_back();
+    visit(areaX - 1, areaY);
+    visit(areaX + 1, areaY);
+    visit(areaX, areaY - 1);
+    visit(areaX, areaY + 1);
+  }
+  return changed;
+}
+
 void PaintImage::blendOver(
   const std::span<unsigned char> backdrop,
   const PaintRect& rect,
@@ -253,6 +373,14 @@ void PaintImage::blendOver(
         doc::rgba_blender_normal(readPixel(bytes), m_image->getPixel(x, y), opacity));
     }
   }
+}
+
+int wrapPosition(const int position, const int size)
+{
+  contract_pre(size > 0);
+
+  const auto remainder = position % size;
+  return remainder < 0 ? remainder + size : remainder;
 }
 
 } // namespace tb::paint

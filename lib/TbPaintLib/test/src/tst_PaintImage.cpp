@@ -223,6 +223,107 @@ TEST_CASE("PaintImage")
     }
   }
 
+  SECTION("wrapping")
+  {
+    CHECK(wrapPosition(-1, 4) == 3);
+    CHECK(wrapPosition(-4, 4) == 0);
+    CHECK(wrapPosition(-9, 4) == 3);
+    CHECK(wrapPosition(5, 4) == 1);
+
+    auto image = PaintImage{4, 3};
+
+    SECTION("lines come back on the other side")
+    {
+      CHECK(image.drawLine(3, 1, 5, 1, Red, {.wrap = true}) == PaintRect{0, 1, 4, 1});
+      CHECK(shape(image, Red) == Shape{"....", "##.#", "...."});
+    }
+
+    SECTION("lines can start outside")
+    {
+      image.drawLine(-6, -4, -6, -4, Red, {.wrap = true});
+      CHECK(shape(image, Red) == Shape{"....", "....", "..#."});
+    }
+
+    SECTION("fills cross the edges")
+    {
+      image.fillRect({1, 0, 1, 3}, Blue);
+      image.fillRect({0, 1, 4, 1}, Blue);
+      CHECK(image.floodFill(3, 2, Red, 0, {.wrap = true}) == PaintRect{0, 0, 4, 3});
+      CHECK(shape(image, Red) == Shape{"#.##", "....", "#.##"});
+    }
+
+    SECTION("fills use the tolerance")
+    {
+      image.fillRect(image.bounds(), RgbaB{100, 0, 0, 255});
+      image.setPixel(3, 0, RgbaB{104, 0, 0, 255});
+      image.setPixel(0, 2, RgbaB{106, 0, 0, 255});
+      image.floodFill(0, 0, Red, 5, {.wrap = true});
+      CHECK(shape(image, Red) == Shape{"####", "####", ".###"});
+    }
+
+    SECTION("fills keep an area that has the colour already")
+    {
+      image.fillRect(image.bounds(), Red);
+      image.floodFill(0, 0, Red, 0, {.wrap = true});
+      CHECK(shape(image, Red) == Shape{"####", "####", "####"});
+    }
+  }
+
+  SECTION("mirroring")
+  {
+    auto image = PaintImage{7, 5};
+
+    SECTION("from left to right")
+    {
+      image.drawLine(0, 0, 2, 4, Red, {.mirrorX = true});
+      const auto rows = shape(image, Red);
+      for (const auto& row : rows)
+      {
+        CHECK(row == std::string{row.rbegin(), row.rend()});
+        CHECK(row.find('#') != std::string::npos);
+      }
+    }
+
+    SECTION("from top to bottom")
+    {
+      image.drawLine(1, 0, 2, 0, Red, {.mirrorY = true});
+      CHECK(
+        shape(image, Red)
+        == Shape{".##....", ".......", ".......", ".......", ".##...."});
+    }
+
+    SECTION("both ways")
+    {
+      image.setPixel(3, 2, Blue);
+      CHECK(
+        image.drawLine(1, 1, 1, 1, Red, {.mirrorX = true, .mirrorY = true})
+        == PaintRect{1, 1, 5, 3});
+      CHECK(
+        shape(image, Red)
+        == Shape{".......", ".#...#.", ".......", ".#...#.", "......."});
+    }
+
+    SECTION("together with wrapping")
+    {
+      image.drawLine(8, 0, 8, 0, Red, {.wrap = true, .mirrorX = true});
+      CHECK(shape(image, Red).front() == ".#...#.");
+    }
+
+    SECTION("fills both areas")
+    {
+      image.fillRect({2, 0, 1, 5}, Blue);
+      image.fillRect({4, 0, 1, 5}, Blue);
+      image.floodFill(0, 0, Red, 0, {.mirrorX = true});
+      CHECK(shape(image, Red).front() == "##...##");
+    }
+
+    SECTION("fills a connected area once")
+    {
+      image.floodFill(0, 0, Red, 0, {.mirrorX = true, .mirrorY = true});
+      CHECK(shape(image, Red) == Shape(5, "#######"));
+    }
+  }
+
   SECTION("blendOver")
   {
     auto image = PaintImage{2, 1};

@@ -34,6 +34,19 @@ class Image;
 namespace tb::paint
 {
 
+/** Ways to draw in several places at once. */
+struct StrokeOptions
+{
+  /** What leaves the image on one side comes back on the other. */
+  bool wrap = false;
+
+  /** Whether everything is also drawn on the other half, from left to right. */
+  bool mirrorX = false;
+
+  /** Whether everything is also drawn on the other half, from top to bottom. */
+  bool mirrorY = false;
+};
+
 /**
  * An RGBA image that can be drawn on.
  *
@@ -73,18 +86,36 @@ public:
   void setPixels(const PaintRect& rect, std::span<const unsigned char> pixels);
 
   PaintRect setPixel(int x, int y, const RgbaB& color);
-  PaintRect drawLine(int x1, int y1, int x2, int y2, const RgbaB& color);
+  PaintRect drawLine(
+    int x1,
+    int y1,
+    int x2,
+    int y2,
+    const RgbaB& color,
+    const StrokeOptions& options = {});
   PaintRect fillRect(const PaintRect& rect, const RgbaB& color);
 
   /**
    * Fills the connected area around the given position whose colour matches the colour at
    * that position. The tolerance is the highest accepted difference per channel.
    */
-  PaintRect floodFill(int x, int y, const RgbaB& color, int tolerance = 0);
+  PaintRect floodFill(
+    int x,
+    int y,
+    const RgbaB& color,
+    int tolerance = 0,
+    const StrokeOptions& options = {});
 
   /** Blends the given rectangle of this image over RGBA pixels of the same size. */
   void blendOver(
     std::span<unsigned char> backdrop, const PaintRect& rect, uint8_t opacity) const;
+
+private:
+  PaintRect fillArea(int x, int y, const RgbaB& color, int tolerance);
+  PaintRect fillWrappedArea(int x, int y, const RgbaB& color, int tolerance);
 };
+
+/** The position within the size at which a repeated image shows the given position. */
+int wrapPosition(int position, int size);
 
 } // namespace tb::paint
