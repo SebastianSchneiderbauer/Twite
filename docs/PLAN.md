@@ -187,14 +187,14 @@ Save this plan in the repository as `docs/PLAN.md`.
 
 ### Milestone 1: fork and rename
 
-- [ ] **Baseline.** Build the `TrenchBroom` target unchanged with Qt 6.10, and with GCC 13 or later on Linux. Run all tests and note any that already fail.
-- [ ] **CI.** Remove `pr-bot`, `cherry-pick`, `pr-build-feedback` and `clean-commit`. Strip signing, notarization and manual deployment from the three platform workflows, switch the branch from `master` to `main`, then turn Actions back on.
-- [ ] **App identity.** Change the name and domain in `app/TrenchBroom/src/Main.cpp`, and the output name in `app/TrenchBroom/CMakeLists.txt`. Update the desktop, plist and Windows resource files. Use a placeholder icon for now.
-- [ ] **Settings folder.** In `SystemPaths.cpp`, change `.TrenchBroom` to `.twite`, plus the log file name and the shared data folder.
-- [ ] **Visible text.** Update `AppInfoPanel.cpp`, `AboutDialog.cpp`, `ActionManager.cpp` and `CrashDialog.cpp`. The About dialog credits Kristian Duske and the TrenchBroom contributors and links to both repositories.
-- [ ] **Crash reports.** `CrashDialog.cpp` opens a new issue on TrenchBroom’s tracker. Point it at the Twite repository.
-- [ ] **Updater.** Make `shouldEnableUpdating` in `UpdateConfig.cpp` return false.
-- [ ] **Valve 220 default.** Reorder `fileformats` in the Generic, Hexen 2 and Quake 2 style game configs.
+- [ ] **Baseline.** Build the `TrenchBroom` target unchanged with Qt 6.10, and with GCC 13 or later on Linux. Run all tests and note any that already fail. Done on macOS: all pass except `IssueBrowserView`, which crashes at random in upstream too. Linux and Windows are still open. Don't set `CCACHE_BASEDIR` locally, it breaks the `Unzip` test.
+- [ ] **CI.** Remove `pr-bot`, `cherry-pick`, `pr-build-feedback` and `clean-commit`. Strip signing, notarization and manual deployment from the three platform workflows, switch the branch from `master` to `main`, then turn Actions back on. The files are done; Actions are not switched yet.
+- [x] **App identity.** Change the name and domain in `app/TrenchBroom/src/Main.cpp`, and the output name in `app/TrenchBroom/CMakeLists.txt`. Update the desktop, plist and Windows resource files. Use a placeholder icon for now.
+- [x] **Settings folder.** In `SystemPaths.cpp`, change `.TrenchBroom` to `.twite`, plus the log file name and the shared data folder.
+- [x] **Visible text.** Update `AppInfoPanel.cpp`, `AboutDialog.cpp`, `ActionManager.cpp` and `CrashDialog.cpp`. The About dialog credits Kristian Duske and the TrenchBroom contributors and links to both repositories.
+- [x] **Crash reports.** `CrashDialog.cpp` opens a new issue on TrenchBroom’s tracker. Point it at the Twite repository.
+- [x] **Updater.** Make `shouldEnableUpdating` in `UpdateConfig.cpp` return false.
+- [x] **Valve 220 default.** Reorder `fileformats` in the Generic, Hexen 2 and Quake 2 style game configs.
 
 ### Milestone 2: live pixel path
 
