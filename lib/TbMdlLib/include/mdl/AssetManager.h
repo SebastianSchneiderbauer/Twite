@@ -127,6 +127,16 @@ public:
    */
   Result<gl::Texture> loadTexture(const std::string& materialName) const;
 
+  /**
+   * Returns the path of the file on the disk that contains the texture of the material
+   * with the given name, so that the file can be modified. For a material with a shader,
+   * this is the image that is shown in the editor.
+   *
+   * Fails if the texture is in a package or a wad, or if it's one of the default assets
+   * that come with the editor or a game configuration.
+   */
+  Result<std::filesystem::path> textureFilePath(const std::string& materialName) const;
+
 private:
   void loadEntityDefinitions(const AssetConfig& config);
 };

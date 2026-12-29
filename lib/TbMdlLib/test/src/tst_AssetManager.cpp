@@ -210,6 +210,50 @@ TEST_CASE("AssetManager")
       CHECK(assetManager.loadTexture("game").is_error());
     }
   }
+
+  SECTION("textureFilePath")
+  {
+    // The shader's image has another name than the material
+    env.createDirectory("scripts");
+    env.createDirectory("defaults/assets/textures");
+    std::filesystem::copy_file(imagePath, env.dir() / "textures/Other.png");
+    std::filesystem::copy_file(
+      imagePath, env.dir() / "defaults/assets/textures/builtin.png");
+    env.createFile(
+      "scripts/test.shader",
+      "textures/shaded\n{\nqer_editorimage textures/other.png\n}\n");
+
+    gameInfo.gameConfig.materialConfig.shaderSearchPath = "scripts";
+    const auto defaultsConfig = EnvironmentConfig{{}, {}, {}, {env.dir() / "defaults"}};
+    auto fileAssetManager =
+      AssetManager{defaultsConfig, gameInfo, *taskManager, resourceManager, logger};
+    fileAssetManager.reload(
+      AssetConfig{
+        .gamePath = env.dir(),
+        .searchPaths = {"mod"},
+        .wadSearchPaths = {env.dir()},
+        .wadPaths = {"test.wad"},
+        .entityDefinitionFile = std::nullopt,
+        .entityDefinitionSearchPaths = {},
+      });
+
+    const auto filePath = [&](const std::string& name) {
+      REQUIRE(fileAssetManager.materialManager().material(name) != nullptr);
+      return fileAssetManager.textureFilePath(name);
+    };
+
+    CHECK((filePath("GAME") | kdl::value()) == env.dir() / "textures/game.png");
+    CHECK((filePath("mod") | kdl::value()) == env.dir() / "mod/textures/mod.png");
+    CHECK((filePath("shaded") | kdl::value()) == env.dir() / "textures/Other.png");
+
+    // inside of a wad, and a default asset
+    CHECK(filePath("added").is_error());
+    CHECK(filePath("builtin").is_error());
+    CHECK(fileAssetManager.textureFilePath("missing").is_error());
+
+    std::filesystem::remove(env.dir() / "textures/game.png");
+    CHECK(filePath("game").is_error());
+  }
 }
 
 } // namespace tb::mdl

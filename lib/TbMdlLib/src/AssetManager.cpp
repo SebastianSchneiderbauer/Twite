@@ -22,6 +22,8 @@
 #include "base/Logger.h"
 #include "base/SimpleParserStatus.h"
 #include "fs/DiskIO.h"
+#include "fs/FileSystemMetadata.h"
+#include "gl/CreateResource.h"
 #include "gl/Material.h"
 #include "gl/ResourceManager.h"
 #include "gl/Texture.h"
@@ -31,16 +33,21 @@
 #include "mdl/EntityDefinitionUtils.h"
 #include "mdl/EntityModelDataResource.h"
 #include "mdl/EntityModelManager.h"
+#include "mdl/EnvironmentConfig.h"
 #include "mdl/GameFileSystem.h"
 #include "mdl/GameInfo.h"
 #include "mdl/LoadEntityDefinitions.h"
 #include "mdl/LoadMaterialCollections.h"
 #include "mdl/MaterialManager.h"
+#include "mdl/MaterialUtils.h"
 
+#include "kd/path_utils.h"
 #include "kd/result.h"
 
 #include <fmt/format.h>
 #include <fmt/std.h>
+
+#include <algorithm>
 
 namespace tb::mdl
 {
@@ -78,6 +85,19 @@ private:
     }
   }
 };
+
+bool isDefaultAsset(
+  const std::filesystem::path& path,
+  const EnvironmentConfig& environmentConfig,
+  const GameConfig& gameConfig)
+{
+  const auto isInAssetsOf = [&](const auto& folderPath) {
+    return kdl::path_has_prefix(path, folderPath / "assets");
+  };
+
+  return std::ranges::any_of(environmentConfig.defaultAssetFolderPaths, isInAssetsOf)
+         || (!gameConfig.path.empty() && isInAssetsOf(gameConfig.path.parent_path()));
+}
 
 auto findEntityDefinitionFile(
   const GameConfig& gameConfig,
@@ -200,6 +220,54 @@ Result<gl::Texture> AssetManager::loadTexture(const std::string& materialName) c
                return std::move(*texture);
              }
              return Error{fmt::format("Could not load texture '{}'", materialName)};
+           });
+}
+
+Result<std::filesystem::path> AssetManager::textureFilePath(
+  const std::string& materialName) const
+{
+  const auto* existingMaterial = materialManager().material(materialName);
+  if (!m_assetSources || !existingMaterial)
+  {
+    return Error{fmt::format("Material '{}' not found", materialName)};
+  }
+
+  // Loading the material tells which file its texture comes from
+  auto texturePath = std::filesystem::path{};
+  const auto createResource = [&](const auto& key, auto) {
+    texturePath = key.path;
+    return gl::createResourceSync<gl::Texture>(
+      []() { return Result<gl::Texture>{Error{"Not loaded"}}; });
+  };
+
+  auto logger = NullLogger{};
+  return loadMaterial(
+           *m_assetSources, existingMaterial->relativePath(), createResource, logger)
+         | kdl::and_then([&](const auto&) -> Result<std::filesystem::path> {
+             const auto& fs = *m_gameFileSystem;
+             if (
+               const auto* imagePath =
+                 fs.metadata(texturePath, fs::FileSystemMetadataKeys::ImageFilePath))
+             {
+               return Error{fmt::format(
+                 "Texture '{}' is inside of {}",
+                 materialName,
+                 std::get<std::filesystem::path>(*imagePath).filename())};
+             }
+
+             const auto stamp = fs.fileStamp(texturePath);
+             if (!stamp || texturePath == DefaultTexturePath)
+             {
+               return Error{fmt::format("Texture '{}' has no file", materialName)};
+             }
+
+             const auto& path = std::get<fs::DiskFileStamp>(*stamp).path;
+             if (isDefaultAsset(path, m_environmentConfig, m_gameInfo.gameConfig))
+             {
+               return Error{
+                 fmt::format("Texture '{}' is a default texture", materialName)};
+             }
+             return path;
            });
 }
 
