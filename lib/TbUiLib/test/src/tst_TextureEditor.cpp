@@ -66,6 +66,7 @@
 #include "kd/result.h"
 #include "kd/vector_utils.h"
 
+#include <optional>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -100,18 +101,19 @@ RgbaB pixel(const paint::PaintDocument& document, const int x, const int y)
 /** The canvas shows the middle of the document in its own middle. */
 QPoint positionOf(const PaintCanvas& canvas, const int x, const int y)
 {
-  for (auto wy = 0; wy < canvas.height(); ++wy)
+  auto result = std::optional<QPoint>{};
+  for (auto wy = 0; wy < canvas.height() && !result; ++wy)
   {
-    for (auto wx = 0; wx < canvas.width(); ++wx)
+    for (auto wx = 0; wx < canvas.width() && !result; ++wx)
     {
       if (canvas.pixelAt(QPointF(wx, wy)) == QPoint{x, y})
       {
-        return {wx + 1, wy + 1};
+        result = QPoint{wx + 1, wy + 1};
       }
     }
   }
-  FAIL("the pixel is not in view");
-  return {};
+  REQUIRE(result != std::nullopt);
+  return *result;
 }
 
 void drag(PaintCanvas& canvas, const QPoint& from, const QPoint& to)
