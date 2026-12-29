@@ -214,12 +214,22 @@ The paint engine comes first and has no user interface, so it can be tested on i
 - [x] **`TbPaintLib` images.** Wrap an RGBA image with pixel access, line, rectangle and flood fill. Every drawing call returns the rectangle it changed. No public header includes a LibreSprite header.
 - [x] **Paint document.** Hold an ordered list of layers with name, visibility and opacity, and flatten any rectangle of them.
 - [x] **Undo.** Record the changed rectangle of a stroke, not the whole image. One drag is one undo step. The history has no memory limit yet; add one before large images are common.
-- [ ] **Connect to the live path.** Turn a flattened rectangle into one `TexturePatch` per mip level, in the format of the texture. Refuse compressed textures with a clear message.
-- [ ] **Paint session.** Load an existing texture into a paint document, refer to it by material name, and reapply unsaved pixels after an asset reload.
+- [x] **Connect to the live path.** Turn a flattened rectangle into one `TexturePatch` per mip level, in the format of the texture. Refuse compressed textures with a clear message.
+- [x] **Paint session.** Load an existing texture into a paint document, refer to it by material name, and reapply unsaved pixels after an asset reload.
 - [ ] **Editor pane.** Add a third widget to the splitter in `MapWindow`, with a `QPainter` canvas, zoom and pixel grid. Save its size like the others.
 - [ ] **Tools.** Pencil, eraser, eyedropper and fill, plus a palette panel.
 - [ ] **Undo focus.** The focused pane decides whether undo and redo act on the map or on the texture.
 - [ ] **Proof.** Drag the pencil and watch the wall change during the stroke, then reload the assets and check that the unsaved strokes are still there.
+
+### Notes on paint sessions
+
+`PaintSession` in `TbAppLib` is the only way to change a paint document, so no change can miss the texture. Checked on macOS on 29 December 2026 with a Half-Life WAD: strokes from the debug action stayed on the wall after a plain asset reload and after the WAD was changed on disk twice, while an unpainted texture followed the file.
+
+Still open, to be solved with saving in milestone 4 at the latest:
+
+- Unsaved strokes are lost without a warning when the map window closes.
+- If the texture file changes on disk, a paint document with unsaved strokes keeps its old pixels and doesn’t say so.
+- Two windows with the same texture have separate paint documents, and so do two shader materials that use the same image.
 
 ### Notes on the vendored code
 
