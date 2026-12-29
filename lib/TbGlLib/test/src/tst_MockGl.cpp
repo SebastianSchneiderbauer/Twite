@@ -19,6 +19,9 @@
 
 #include "gl/MockGl.h"
 
+#include <array>
+#include <tuple>
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace tb::gl
@@ -46,6 +49,39 @@ TEST_CASE("MockGl")
   {
     gl.onCreateProgram = []() { return GLuint{42}; };
     CHECK(gl.createProgram() == 42u);
+  }
+
+  SECTION("texSubImage2D passes its arguments through")
+  {
+    CHECK_THROWS_AS(
+      gl.texSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr),
+      MockGlUnexpectedCall);
+
+    using Args =
+      std::tuple<GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum>;
+
+    auto capturedArgs = Args{};
+    auto capturedData = static_cast<const GLvoid*>(nullptr);
+    gl.onTexSubImage2D = [&](
+                           const GLenum target,
+                           const GLint level,
+                           const GLint xoffset,
+                           const GLint yoffset,
+                           const GLsizei width,
+                           const GLsizei height,
+                           const GLenum format,
+                           const GLenum type,
+                           const GLvoid* data) {
+      capturedArgs = Args{target, level, xoffset, yoffset, width, height, format, type};
+      capturedData = data;
+    };
+
+    const auto pixel = std::array<GLubyte, 4>{};
+    gl.texSubImage2D(
+      GL_TEXTURE_2D, 1, 2, 3, 4, 5, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+
+    CHECK(capturedArgs == Args{GL_TEXTURE_2D, 1, 2, 3, 4, 5, GL_RGBA, GL_UNSIGNED_BYTE});
+    CHECK(capturedData == pixel.data());
   }
 
   SECTION("each function is backed by its own independent slot")
