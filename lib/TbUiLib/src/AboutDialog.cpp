@@ -81,6 +81,7 @@ Yuki Raven
 Qt (Cross platform GUI library)<br />
 FreeType (Font rendering library)<br />
 FreeImage (Image loading & manipulation library)<br />
+LibreSprite and Aseprite (Image drawing and blending code)<br />
 tinyxml2 (XML parsing library)<br />
 miniz (Archive library)<br />
 Assimp (Asset importer library)<br />

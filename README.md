@@ -66,6 +66,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more information.
 - [Qt](https://www.qt.io/)
 - [FreeType](https://www.freetype.org/)
 - [FreeImage](https://freeimage.sourceforge.io/)
+- [LibreSprite](https://github.com/LibreSprite/LibreSprite), MIT-licensed image code by David Capello and the LibreSprite contributors
 - [TinyXML](http://www.grinninglizard.com/tinyxml/)
 - miniz
 - [Assimp](https://www.assimp.org/)
