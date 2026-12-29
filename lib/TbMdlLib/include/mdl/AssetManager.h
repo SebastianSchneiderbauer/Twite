@@ -19,11 +19,13 @@
 
 #pragma once
 
+#include "base/Result.h"
 #include "mdl/EntityDefinitionFileSpec.h"
 
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace kdl
@@ -38,6 +40,7 @@ class Logger;
 namespace gl
 {
 class ResourceManager;
+class Texture;
 }
 
 namespace mdl
@@ -114,6 +117,15 @@ public:
 
   MaterialManager& materialManager();
   const MaterialManager& materialManager() const;
+
+  /**
+   * Loads the texture of the material with the given name again and returns it without
+   * uploading it. Textures don't keep their pixels once they were uploaded, so this is
+   * the way to get at them.
+   *
+   * Unlike the materials themselves, this doesn't fall back to a default texture.
+   */
+  Result<gl::Texture> loadTexture(const std::string& materialName) const;
 
 private:
   void loadEntityDefinitions(const AssetConfig& config);

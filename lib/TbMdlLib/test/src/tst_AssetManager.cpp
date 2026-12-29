@@ -23,6 +23,7 @@
 #include "gl/ResourceManager.h"
 #include "gl/TestGl.h"
 #include "gl/TestUtils.h"
+#include "gl/Texture.h"
 #include "mdl/AssetManager.h"
 #include "mdl/CatchConfig.h"
 #include "mdl/EntityDefinitionManager.h"
@@ -33,11 +34,13 @@
 #include "mdl/MaterialManager.h"
 #include "mdl/TestUtils.h"
 
+#include "kd/result.h"
 #include "kd/task_manager.h"
 
 #include <filesystem>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace tb::mdl
 {
@@ -156,6 +159,55 @@ TEST_CASE("AssetManager")
 
       CHECK(definitions.definitions().empty());
       CHECK(logger.countMessages(LogLevel::Error) == errorCount + 1);
+    }
+  }
+
+  SECTION("loadTexture")
+  {
+    CHECK(assetManager.loadTexture("game").is_error());
+
+    assetManager.reload(
+      AssetConfig{
+        .gamePath = env.dir(),
+        .searchPaths = {"mod"},
+        .wadSearchPaths = {env.dir()},
+        .wadPaths = {"test.wad"},
+        .entityDefinitionFile = std::nullopt,
+        .entityDefinitionSearchPaths = {},
+      });
+    gl::processResourcesSync(resourceManager, processContext);
+
+    SECTION("returns the pixels of a texture that was already uploaded")
+    {
+      const auto name = GENERATE("game", "GAME", "mod");
+      CAPTURE(name);
+
+      const auto* uploadedTexture = materials.material(name)->texture();
+      REQUIRE(uploadedTexture != nullptr);
+      REQUIRE(uploadedTexture->buffersIfLoaded().empty());
+
+      const auto texture = assetManager.loadTexture(name) | kdl::value();
+      CHECK(texture.width() == uploadedTexture->width());
+      CHECK(texture.height() == uploadedTexture->height());
+      CHECK(!texture.buffersIfLoaded().empty());
+    }
+
+    SECTION("fails for an unknown material")
+    {
+      CHECK(assetManager.loadTexture("missing").is_error());
+    }
+
+    SECTION("fails instead of returning a default texture")
+    {
+      // this texture needs a palette, but there is none
+      const auto error = assetManager.loadTexture("added")
+                         | kdl::transform([](auto) { return std::string{}; })
+                         | kdl::transform_error([](const auto& e) { return e.msg; })
+                         | kdl::value();
+      CHECK(error.find("Missing palette") != std::string::npos);
+
+      env.createFile("textures/game.png", "not an image");
+      CHECK(assetManager.loadTexture("game").is_error());
     }
   }
 }

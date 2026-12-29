@@ -22,7 +22,9 @@
 #include "base/Logger.h"
 #include "base/SimpleParserStatus.h"
 #include "fs/DiskIO.h"
+#include "gl/Material.h"
 #include "gl/ResourceManager.h"
+#include "gl/Texture.h"
 #include "gl/TextureResource.h"
 #include "mdl/AssetSources.h"
 #include "mdl/EntityDefinitionManager.h"
@@ -32,6 +34,7 @@
 #include "mdl/GameFileSystem.h"
 #include "mdl/GameInfo.h"
 #include "mdl/LoadEntityDefinitions.h"
+#include "mdl/LoadMaterialCollections.h"
 #include "mdl/MaterialManager.h"
 
 #include "kd/result.h"
@@ -53,6 +56,28 @@ auto makeCreateResource(gl::ResourceManager& resourceManager)
     return resource;
   };
 }
+
+/**
+ * Remembers the first error. Loading a material logs an error and continues with a
+ * default texture if the actual texture cannot be loaded, which can log more errors.
+ */
+class FirstErrorLogger : public Logger
+{
+private:
+  std::optional<std::string> m_error;
+
+public:
+  const std::optional<std::string>& firstError() const { return m_error; }
+
+private:
+  void doLog(const LogLevel level, const std::string_view message) override
+  {
+    if (level == LogLevel::Error && !m_error)
+    {
+      m_error = std::string{message};
+    }
+  }
+};
 
 auto findEntityDefinitionFile(
   const GameConfig& gameConfig,
@@ -149,6 +174,33 @@ MaterialManager& AssetManager::materialManager()
 const MaterialManager& AssetManager::materialManager() const
 {
   return *m_materialManager;
+}
+
+Result<gl::Texture> AssetManager::loadTexture(const std::string& materialName) const
+{
+  const auto* existingMaterial = materialManager().material(materialName);
+  if (!m_assetSources || !existingMaterial)
+  {
+    return Error{fmt::format("Material '{}' not found", materialName)};
+  }
+
+  auto logger = FirstErrorLogger{};
+  return loadMaterial(
+           *m_assetSources,
+           existingMaterial->relativePath(),
+           createTextureResourceSync(*m_assetSources),
+           logger)
+         | kdl::and_then([&](auto material) -> Result<gl::Texture> {
+             if (const auto& error = logger.firstError())
+             {
+               return Error{*error};
+             }
+             if (auto* texture = material.texture())
+             {
+               return std::move(*texture);
+             }
+             return Error{fmt::format("Could not load texture '{}'", materialName)};
+           });
 }
 
 void AssetManager::loadEntityDefinitions(const AssetConfig& config)
