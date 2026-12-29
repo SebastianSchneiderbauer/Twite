@@ -8,6 +8,7 @@ Thumbs.db
 /cmake-build-*
 /build*
 /cmakebuild*
+/test-game
 /codeblocks
 /Xcode*
 /vs2010
