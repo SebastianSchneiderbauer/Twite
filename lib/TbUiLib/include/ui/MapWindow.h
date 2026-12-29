@@ -164,6 +164,7 @@ private: // menu bar
   void updateActionState();
   void updateActionStateDelayed();
   void updateUndoRedoActions();
+  void updateSaveAction();
 
   void addRecentDocumentsMenu();
   void removeRecentDocumentsMenu();
@@ -213,6 +214,11 @@ private: // menu event handlers
   void bindEvents();
 
 public:
+  /**
+   * Saves the texture in the texture editor if that has the focus and unsaved changes,
+   * and the map otherwise.
+   */
+  void save();
   bool saveDocument();
   bool saveDocumentAs();
   void revertDocument();
@@ -222,6 +228,9 @@ public:
 
 private:
   bool confirmOrDiscardChanges();
+  bool confirmOrDiscardTextureChanges();
+  bool saveTexture(const std::string& materialName);
+  bool saveTargetsTexture() const;
   bool confirmRevertDocument();
 
 public:

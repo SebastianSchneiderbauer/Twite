@@ -195,6 +195,16 @@ TEST_CASE("TextureEditor")
       CHECK(pixel(paintDocument, 5, 1) == Blue);
       CHECK(name->text() == "wall (unsaved)");
 
+      SECTION("shows that the texture was saved")
+      {
+        REQUIRE(session.save("wall").is_success());
+        CHECK(name->text() == "wall");
+        CHECK(editor.canUndo());
+
+        editor.undo();
+        CHECK(name->text() == "wall (unsaved)");
+      }
+
       SECTION("a drag is one undo step")
       {
         editor.undo();

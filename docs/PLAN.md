@@ -228,8 +228,8 @@ The files come first, without any user interface, because a mistake here could d
 - [x] **Encode images.** Write PNG and TGA with FreeImage, with an alpha channel only where it’s needed. JPEG is refused because every save would lose quality.
 - [x] **Find the file.** `AssetManager::textureFilePath` returns the real file of a material’s texture, also through a Quake 3 shader. Textures in packages and WADs and the default assets are refused, so they can only be forked.
 - [x] **Write safely.** `saveTexture` writes a complete new file before it replaces the old one, respects write protection, and keeps the original once as `<name>.png.bak`.
-- [ ] **Save (Modify).** Save the texture while the editor pane has the focus. Undo must still work afterwards, the asset reload must not discard the history, and a file that was changed on disk in the meantime must not be overwritten without asking.
-- [ ] **Unsaved strokes.** Ask before a window with unsaved textures closes.
+- [x] **Save (Modify).** Save the texture while the editor pane has the focus. Undo must still work afterwards, the asset reload must not discard the history, and a file that was changed on disk in the meantime must not be overwritten without asking.
+- [x] **Unsaved strokes.** Ask before a window with unsaved textures closes.
 - [ ] **Layer sources.** Save and open `.ora` files in `textures_src`.
 - [ ] **Fork.** Copy the texture under a new name as a PNG and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures.
 - [ ] **New.** Create a blank texture with a chosen size.
@@ -241,8 +241,7 @@ The files come first, without any user interface, because a mistake here could d
 
 Still open, to be solved with saving in milestone 4 at the latest:
 
-- Unsaved strokes are lost without a warning when the map window closes.
-- If the texture file changes on disk, a paint document with unsaved strokes keeps its old pixels and doesn’t say so.
+- If the texture file changes on disk, a paint document with unsaved strokes keeps its old pixels. Saving asks before it replaces the changed file, but nothing says so earlier.
 - Two windows with the same texture have separate paint documents, and so do two shader materials that use the same image.
 
 ### Notes on the editor pane

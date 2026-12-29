@@ -98,6 +98,7 @@
 #include "ui/MapViewToolBox.h"
 #include "ui/MapWindowManager.h"
 #include "ui/ObjExportDialog.h"
+#include "ui/PaintCanvas.h"
 #include "ui/PaintSession.h"
 #include "ui/QPathUtils.h"
 #include "ui/QStringUtils.h"
@@ -312,7 +313,7 @@ QAction* MapWindow::findAction(const std::filesystem::path& path)
 void MapWindow::updateTitle()
 {
   const auto& map = m_document->map();
-  setWindowModified(map.modified());
+  setWindowModified(map.modified() || !m_paintSession->modifiedMaterials().empty());
   setWindowTitle(tr("%1[*] - Twite").arg(pathAsQString(map.filename())));
   setWindowFilePath(pathAsQPath(map.path()));
 }
@@ -369,8 +370,18 @@ void MapWindow::updateActionStateDelayed()
   m_updateActionStateSignalDelayer->queueSignal();
 }
 
+void MapWindow::updateSaveAction()
+{
+  if (auto* saveAction = findAction("Menu/File/Save"))
+  {
+    saveAction->setText(saveTargetsTexture() ? tr("Save Texture") : tr("Save Document"));
+  }
+}
+
 void MapWindow::updateUndoRedoActions()
 {
+  updateSaveAction();
+
   if (textureEditorHasFocus())
   {
     if (m_undoAction)
@@ -998,6 +1009,11 @@ void MapWindow::bindEvents()
     this,
     &MapWindow::updateUndoRedoActions);
   connect(
+    m_textureEditor,
+    &TextureEditor::undoStateChanged,
+    this,
+    &MapWindow::updateTitleDelayed);
+  connect(
     m_gridChoice,
     QOverload<int>::of(&QComboBox::activated),
     this,
@@ -1027,6 +1043,62 @@ void MapWindow::bindEvents()
     &SignalDelayer::processSignal,
     this,
     &MapWindow::updateStatusBar);
+}
+
+void MapWindow::save()
+{
+  if (saveTargetsTexture())
+  {
+    m_textureEditor->canvas().finishStroke();
+    saveTexture(m_textureEditor->materialName());
+  }
+  else
+  {
+    saveDocument();
+  }
+}
+
+bool MapWindow::saveTargetsTexture() const
+{
+  return textureEditorHasFocus()
+         && m_paintSession->isModified(m_textureEditor->materialName());
+}
+
+bool MapWindow::saveTexture(const std::string& materialName)
+{
+  if (m_paintSession->fileWasChanged(materialName))
+  {
+    auto messageBox = QMessageBox{this};
+    messageBox.setWindowTitle("Twite");
+    messageBox.setIcon(QMessageBox::Warning);
+    messageBox.setText(tr("The file of the texture %1 was changed by another program.")
+                         .arg(QString::fromStdString(materialName)));
+    messageBox.setInformativeText(
+      tr("Replacing it discards the changes that the other program made."));
+
+    auto* replaceButton = messageBox.addButton(tr("Replace"), QMessageBox::AcceptRole);
+    auto* cancelButton = messageBox.addButton(QMessageBox::Cancel);
+    messageBox.setDefaultButton(cancelButton);
+    messageBox.exec();
+
+    if (messageBox.clickedButton() != replaceButton)
+    {
+      return false;
+    }
+  }
+
+  return m_paintSession->save(materialName)
+         | kdl::transform([&]() { logger().info() << "Saved texture " << materialName; })
+         | kdl::transform_error([&](const auto& e) {
+             QMessageBox::critical(
+               this,
+               "",
+               tr("The texture %1 could not be saved.\n%2")
+                 .arg(
+                   QString::fromStdString(materialName), QString::fromStdString(e.msg)),
+               QMessageBox::Ok);
+           })
+         | kdl::is_success();
 }
 
 bool MapWindow::saveDocument()
@@ -1197,6 +1269,42 @@ bool MapWindow::confirmOrDiscardChanges()
 /**
  * Returns whether the document should be reverted.
  */
+/**
+ * Returns whether the window should close.
+ */
+bool MapWindow::confirmOrDiscardTextureChanges()
+{
+  m_textureEditor->canvas().finishStroke();
+
+  const auto materialNames = m_paintSession->modifiedMaterials();
+  if (materialNames.empty())
+  {
+    return true;
+  }
+
+  const auto text =
+    materialNames.size() == 1
+      ? tr("The texture %1 has unsaved changes. Do you want to save them?")
+          .arg(QString::fromStdString(materialNames.front()))
+      : tr("%1 textures have unsaved changes. Do you want to save them?\n\n%2")
+          .arg(materialNames.size())
+          .arg(QString::fromStdString(kdl::str_join(materialNames, ", ")));
+
+  const auto result = QMessageBox::question(
+    this,
+    "Twite",
+    text,
+    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+    QMessageBox::Save);
+
+  if (result == QMessageBox::Save)
+  {
+    return std::ranges::all_of(
+      materialNames, [&](const auto& materialName) { return saveTexture(materialName); });
+  }
+  return result == QMessageBox::Discard;
+}
+
 bool MapWindow::confirmRevertDocument()
 {
   const auto& map = m_document->map();
@@ -2579,7 +2687,9 @@ void MapWindow::changeEvent(QEvent*)
 
 void MapWindow::closeEvent(QCloseEvent* event)
 {
-  if (!closeCompileDialog() || !confirmOrDiscardChanges())
+  if (
+    !closeCompileDialog() || !confirmOrDiscardTextureChanges()
+    || !confirmOrDiscardChanges())
   {
     event->ignore();
     return;

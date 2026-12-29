@@ -366,8 +366,17 @@ void TextureEditor::updateMaterial()
     materialName != mdl::BrushFace::NoMaterialName
     && map.assetManager().materialManager().material(materialName) != nullptr;
 
+  m_saveError = !materialExists ? QString{}
+                                : m_paintSession.checkSavable(materialName)
+                                    | kdl::transform([]() { return QString{}; })
+                                    | kdl::transform_error([](const auto& e) {
+                                        return QString::fromStdString(e.msg);
+                                      })
+                                    | kdl::value();
+
   if (materialExists && materialName == m_materialName)
   {
+    updateName();
     return;
   }
 
@@ -417,8 +426,10 @@ void TextureEditor::updateName()
 {
   const auto name = QString::fromStdString(m_materialName);
   m_nameLabel->setText(
-    m_paintSession.isModified(m_materialName) ? tr("%1 (unsaved)").arg(name) : name);
-  m_nameLabel->setToolTip(name);
+    !m_saveError.isEmpty()                      ? tr("%1 (cannot be saved)").arg(name)
+    : m_paintSession.isModified(m_materialName) ? tr("%1 (unsaved)").arg(name)
+                                                : name);
+  m_nameLabel->setToolTip(m_saveError.isEmpty() ? name : m_saveError);
 }
 
 void TextureEditor::updateZoom()

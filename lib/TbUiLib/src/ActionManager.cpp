@@ -847,7 +847,7 @@ void ActionManager::createFileMenu()
     "Save Document",
     ActionContext::Any,
     standardShortcut(StandardShortcut::Save),
-    [](auto& context) { context.mapWindow().saveDocument(); },
+    [](auto& context) { context.mapWindow().save(); },
     [](const auto& context) { return context.hasDocument(); },
   }));
   fileMenu.addItem(addAction(Action{

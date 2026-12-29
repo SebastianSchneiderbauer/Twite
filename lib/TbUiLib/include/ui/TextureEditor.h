@@ -65,6 +65,9 @@ private:
   // Empty if no texture is shown
   std::string m_materialName;
 
+  // Says why the texture can't be saved, or empty if it can be
+  QString m_saveError;
+
   QColor m_color = Qt::white;
 
   // The colours of the texture when it was opened, and those that were used since
