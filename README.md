@@ -12,6 +12,7 @@ Open the texture editor with *View > Toggle Texture Editor*, then select a face 
 
 - **Paint:** pencil (B), eraser (E), eyedropper (I) and fill (G), with a palette of the texture's colours, a pixel grid and zoom. Textures have their own undo history.
 - **Layers:** the *Layers* button (L) shows them. Add, hide, rename, reorder and merge layers, and set their opacity. A texture with layers keeps them in an OpenRaster file (`textures_src/<name>.ora`), the open format that Krita and GIMP use too.
+- **Seamless textures:** repeat the texture in all directions (T) and draw across its edges. Strokes can also be mirrored (X and Y).
 - **Import:** *File > Import Image...*, or drop or paste an image into the texture editor. A preview shows the result while you choose the size, the part of the image, the colours and the dithering.
 - **Save:** *File > Save Texture* appears in place of *Save Document* while the texture editor has the focus. The original file is kept once as `<name>.png.bak`.
 - **Fork:** *File > Fork Texture...* copies a texture under a new name and can assign the copy to faces. This is how you change textures that cannot be saved in place, such as those in WADs or JPEG files.

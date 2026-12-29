@@ -24,6 +24,7 @@
 
 #include "base/Color.h"
 #include "base/NotifierConnection.h"
+#include "paint/PaintImage.h"
 #include "paint/PaintRect.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintToolBar.h"
@@ -35,7 +36,6 @@
 #include <vector>
 
 class QLabel;
-class QScrollArea;
 class QPoint;
 class QStackedLayout;
 class QToolButton;
@@ -43,7 +43,6 @@ class QToolButton;
 namespace tb::paint
 {
 class PaintDocument;
-class PaintImage;
 } // namespace tb::paint
 
 namespace tb::ui
@@ -116,7 +115,10 @@ private:
   QWidget* m_messagePanel = nullptr;
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
-  QScrollArea* m_palettePanel = nullptr;
+  QToolButton* m_tilesButton = nullptr;
+  QToolButton* m_mirrorXButton = nullptr;
+  QToolButton* m_mirrorYButton = nullptr;
+  QWidget* m_footer = nullptr;
   QStackedLayout* m_contentLayout = nullptr;
 
   NotifierConnection m_notifierConnection;
@@ -220,6 +222,7 @@ private:
   void finishStroke();
   void cancelStroke();
 
+  paint::StrokeOptions strokeOptions() const;
   RgbaB strokeColor() const;
   bool pickColor(const QPoint& pixel);
 };

@@ -243,7 +243,9 @@ The files come first, without any user interface, because a mistake here could d
   - The colours are all colours, those of the open texture, or a number of the image's own colours. Game palettes and the fullbright rules come with WAD support.
   - With fewer colours, translucent pixels become opaque or transparent.
   - An image always becomes a new texture. Pasting into a layer is not possible yet.
-- [ ] **Symmetry, wrap-around drawing and tiled preview.**
+- [x] **Symmetry, wrap-around drawing and tiled preview.** Three buttons next to the palette switch them, or the keys T, X and Y.
+  - One button repeats the texture in all directions and turns on wrap-around drawing. Strokes on the copies change the texture itself, and fills cross its edges.
+  - Strokes and fills can be mirrored from left to right, from top to bottom, or both. The lines are always in the middle of the texture.
 
 ### Notes on paint sessions
 
@@ -263,6 +265,7 @@ Still open, to be solved with saving in milestone 4 at the latest:
 - **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
 - **Layers:** the *Layers* button or L shows the panel. Strokes go to the selected layer, and a hidden layer refuses them. Drag a row to reorder it, double-click it to rename it. With the list focused: arrows select, Alt with arrows moves, Space hides, Return renames, Delete removes. Dragging the opacity slider is one undo step. *Merge down* needs both layers to be visible.
 - **Import:** large images are scaled to 128 pixels, small ones keep their size and are scaled without blending. If the proportions differ, dragging the preview chooses the part that is used. Paste creates a texture only while the canvas has the focus and there is an image on the clipboard.
+- **Tiles:** the view can be moved without an end. Turning the tiles off returns to the texture itself. The app remembers whether they were on, but not the mirroring, because that is easy to forget about.
 - **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
 - **Pan:** scroll on a trackpad, drag with the middle button, or drag with Space held.
 - **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy and duplicate still act on the map.

@@ -959,6 +959,66 @@ TEST_CASE("TextureEditor")
         CHECK(pixel(paintDocument, 4, 1) == Red);
       }
 
+      SECTION("tiles and mirrored strokes")
+      {
+        auto* tilesButton = editor.findChild<QToolButton*>("TextureEditor_Tiles");
+        auto* mirrorXButton = editor.findChild<QToolButton*>("TextureEditor_MirrorX");
+        const auto pixelOf = [&](const int x, const int y) {
+          return session.document("wall")->layers().front().image().pixel(x, y);
+        };
+        const auto drawAt = [&](const QPoint& pixel) {
+          emit canvas.strokeStarted(pixel);
+          emit canvas.strokeFinished();
+        };
+        editor.setColor(QColor{0, 255, 0});
+        const auto green = RgbaB{0, 255, 0, 255};
+
+        SECTION("strokes stop at the edges")
+        {
+          drawAt({-1, 0});
+          CHECK(pixelOf(7, 0) != green);
+        }
+
+        SECTION("strokes on the copies change the texture")
+        {
+          tilesButton->click();
+          CHECK(canvas.tiled());
+          drawAt({-1, 5});
+          CHECK(pixelOf(7, 1) == green);
+
+          editor.setColor(Qt::black);
+          editor.setTool(PaintTool::Eyedropper);
+          drawAt({15, -3});
+          CHECK(editor.color() == QColor{0, 255, 0});
+        }
+
+        SECTION("strokes are mirrored")
+        {
+          mirrorXButton->click();
+          drawAt({0, 3});
+          CHECK(pixelOf(0, 3) == green);
+          CHECK(pixelOf(7, 3) == green);
+          CHECK(pixelOf(0, 0) != green);
+          editor.undo();
+          CHECK(pixelOf(0, 3) != green);
+          CHECK(pixelOf(7, 3) != green);
+        }
+
+        SECTION("keys switch them")
+        {
+          QTest::keyClick(&canvas, Qt::Key_T);
+          QTest::keyClick(&canvas, Qt::Key_X);
+          CHECK(tilesButton->isChecked());
+          CHECK(mirrorXButton->isChecked());
+          QTest::keyClick(&canvas, Qt::Key_X);
+          CHECK(!mirrorXButton->isChecked());
+
+          auto otherEditor = TextureEditor{*document, session};
+          CHECK(otherEditor.restoreState(editor.saveState()));
+          CHECK(otherEditor.canvas().tiled());
+        }
+      }
+
       SECTION("eyedropper")
       {
         QTest::keyClick(&canvas, Qt::Key_E);

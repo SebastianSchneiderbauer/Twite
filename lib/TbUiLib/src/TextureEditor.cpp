@@ -61,6 +61,7 @@
 #include "ui/PaintLayerList.h"
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
+#include "ui/PaintToggleButton.h"
 #include "ui/ReadImage.h"
 #include "ui/SlidePanel.h"
 #include "ui/ViewConstants.h"
@@ -176,10 +177,11 @@ paint::PaintRect drawLine(
   paint::PaintDocument& document,
   const QPoint& from,
   const QPoint& to,
-  const RgbaB& color)
+  const RgbaB& color,
+  const paint::StrokeOptions& options)
 {
   return document.draw([&](auto& image) {
-    return image.drawLine(from.x(), from.y(), to.x(), to.y(), color);
+    return image.drawLine(from.x(), from.y(), to.x(), to.y(), color, options);
   });
 }
 
@@ -360,7 +362,7 @@ QByteArray TextureEditor::saveState() const
 {
   auto result = QByteArray{};
   auto stream = QDataStream{&result, QIODevice::WriteOnly};
-  stream << isVisible() << m_layersButton->isChecked();
+  stream << isVisible() << m_layersButton->isChecked() << m_tilesButton->isChecked();
   return result;
 }
 
@@ -376,8 +378,10 @@ bool TextureEditor::restoreState(const QByteArray& state)
 
     // Older versions didn't save this
     auto layersVisible = false;
-    stream >> layersVisible;
+    auto tiled = false;
+    stream >> layersVisible >> tiled;
     m_layersButton->setChecked(layersVisible);
+    m_tilesButton->setChecked(tiled);
     return true;
   }
 
@@ -423,6 +427,15 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
       return;
     case Qt::Key_L:
       m_layersButton->toggle();
+      return;
+    case Qt::Key_T:
+      m_tilesButton->toggle();
+      return;
+    case Qt::Key_X:
+      m_mirrorXButton->toggle();
+      return;
+    case Qt::Key_Y:
+      m_mirrorYButton->toggle();
       return;
     default:
       break;
@@ -548,13 +561,51 @@ void TextureEditor::createGui()
   m_colorTable->setObjectName("TextureEditor_Palette");
 
   // The height is fixed so that the canvas doesn't move when a colour is added
-  m_palettePanel = new QScrollArea{};
-  m_palettePanel->setWidget(m_colorTable);
-  m_palettePanel->setWidgetResizable(true);
-  m_palettePanel->setFrameShape(QFrame::NoFrame);
-  m_palettePanel->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  m_palettePanel->setFocusPolicy(Qt::NoFocus);
-  m_palettePanel->setFixedHeight(PaletteHeight);
+  auto* palettePanel = new QScrollArea{};
+  palettePanel->setWidget(m_colorTable);
+  palettePanel->setWidgetResizable(true);
+  palettePanel->setFrameShape(QFrame::NoFrame);
+  palettePanel->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  palettePanel->setFocusPolicy(Qt::NoFocus);
+  palettePanel->setFixedHeight(PaletteHeight);
+
+  const auto createOptionButton =
+    [](const char* objectName, const char* iconName, const QString& toolTip) {
+      auto* button = new PaintToggleButton{iconName, toolTip};
+      button->setObjectName(objectName);
+      return button;
+    };
+  m_tilesButton = createOptionButton(
+    "TextureEditor_Tiles",
+    "PaintTiles.svg",
+    tr("Repeat the texture and draw over its edges (T)"));
+  m_mirrorXButton = createOptionButton(
+    "TextureEditor_MirrorX",
+    "PaintMirrorX.svg",
+    tr("Mirror strokes from left to right (X)"));
+  m_mirrorYButton = createOptionButton(
+    "TextureEditor_MirrorY",
+    "PaintMirrorY.svg",
+    tr("Mirror strokes from top to bottom (Y)"));
+
+  auto* optionLayout = new QVBoxLayout{};
+  optionLayout->setContentsMargins(
+    LayoutConstants::MediumHMargin, 0, LayoutConstants::WideHMargin, 0);
+  optionLayout->setSpacing(0);
+  optionLayout->addStretch(1);
+  optionLayout->addWidget(m_tilesButton);
+  optionLayout->addWidget(m_mirrorXButton);
+  optionLayout->addWidget(m_mirrorYButton);
+  optionLayout->addStretch(1);
+
+  auto* footerLayout = new QHBoxLayout{};
+  footerLayout->setContentsMargins(0, 0, 0, 0);
+  footerLayout->setSpacing(0);
+  footerLayout->addWidget(palettePanel, 1);
+  footerLayout->addLayout(optionLayout);
+
+  m_footer = new QWidget{};
+  m_footer->setLayout(footerLayout);
 
   auto* headerLayout = new QHBoxLayout{};
   headerLayout->setContentsMargins(
@@ -585,7 +636,7 @@ void TextureEditor::createGui()
   layout->addWidget(m_newTexturePanel);
   layout->addWidget(m_layerSlidePanel);
   layout->addLayout(m_contentLayout, 1);
-  layout->addWidget(m_palettePanel);
+  layout->addWidget(m_footer);
   setLayout(layout);
 
   connect(m_colorButton, &ColorButton::colorChanged, this, [&](const auto& color) {
@@ -632,6 +683,23 @@ void TextureEditor::createGui()
     m_newTextureForm, &NewTextureForm::accepted, this, &TextureEditor::createTexture);
   connect(m_newTextureForm, &NewTextureForm::cancelled, this, &TextureEditor::closeForm);
 
+  connect(m_tilesButton, &QToolButton::toggled, this, [&](const bool checked) {
+    m_canvas->finishStroke();
+    m_canvas->setTiled(checked);
+  });
+  for (auto* button : {m_mirrorXButton, m_mirrorYButton})
+  {
+    connect(button, &QToolButton::toggled, this, [&]() {
+      m_canvas->finishStroke();
+      m_canvas->setMirrorLines(
+        m_mirrorXButton->isChecked(), m_mirrorYButton->isChecked());
+    });
+  }
+  for (auto* button : {m_tilesButton, m_mirrorXButton, m_mirrorYButton})
+  {
+    // So that the shortcuts of the canvas work from now on
+    connect(button, &QToolButton::clicked, this, [&]() { m_canvas->setFocus(); });
+  }
   connect(
     m_layersButton, &QToolButton::toggled, this, &TextureEditor::updateLayerPanelOpen);
   connect(m_layerPanel, &PaintLayerPanel::layerAdded, this, &TextureEditor::addLayer);
@@ -806,10 +874,10 @@ void TextureEditor::updateContent()
   }
 
   m_header->setVisible(hasMaterial);
-  m_palettePanel->setVisible(hasMaterial);
+  m_footer->setVisible(hasMaterial);
   // They belong to the texture, which cannot be seen during an import
   m_header->setEnabled(!isImporting());
-  m_palettePanel->setEnabled(!isImporting());
+  m_footer->setEnabled(!isImporting());
   updateLayerPanelOpen();
 }
 
@@ -1094,10 +1162,10 @@ void TextureEditor::startStroke(const QPoint& pixel)
     if (m_strokeTool == PaintTool::Fill)
     {
       return document.draw([&](auto& image) {
-        return image.floodFill(pixel.x(), pixel.y(), toRgba(m_color));
+        return image.floodFill(pixel.x(), pixel.y(), toRgba(m_color), 0, strokeOptions());
       });
     }
-    return drawLine(document, pixel, pixel, strokeColor());
+    return drawLine(document, pixel, pixel, strokeColor(), strokeOptions());
   });
   m_strokeUsedColor = !rect.empty();
 }
@@ -1111,7 +1179,7 @@ void TextureEditor::continueStroke(const QPoint& from, const QPoint& to)
   else if (m_strokeTool && m_strokeTool != PaintTool::Fill)
   {
     const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
-      return drawLine(document, from, to, strokeColor());
+      return drawLine(document, from, to, strokeColor(), strokeOptions());
     });
     m_strokeUsedColor = m_strokeUsedColor || !rect.empty();
   }
@@ -1164,6 +1232,14 @@ void TextureEditor::cancelStroke()
   }
 }
 
+paint::StrokeOptions TextureEditor::strokeOptions() const
+{
+  return {
+    m_tilesButton->isChecked(),
+    m_mirrorXButton->isChecked(),
+    m_mirrorYButton->isChecked()};
+}
+
 RgbaB TextureEditor::strokeColor() const
 {
   return m_strokeTool == PaintTool::Eraser ? RgbaB{0, 0, 0, 0} : toRgba(m_color);
@@ -1173,12 +1249,15 @@ RgbaB TextureEditor::strokeColor() const
 bool TextureEditor::pickColor(const QPoint& pixel)
 {
   const auto* document = paintDocument();
-  if (!document->bounds().contains(pixel.x(), pixel.y()))
+  const auto wrap = m_tilesButton->isChecked();
+  const auto x = wrap ? paint::wrapPosition(pixel.x(), document->width()) : pixel.x();
+  const auto y = wrap ? paint::wrapPosition(pixel.y(), document->height()) : pixel.y();
+  if (!document->bounds().contains(x, y))
   {
     return false;
   }
 
-  const auto pixels = document->flatten({pixel.x(), pixel.y(), 1, 1});
+  const auto pixels = document->flatten({x, y, 1, 1});
   if (pixels[3] == 0)
   {
     return false;

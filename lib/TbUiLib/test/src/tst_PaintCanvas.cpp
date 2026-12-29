@@ -212,6 +212,83 @@ TEST_CASE("PaintCanvas")
     }
   }
 
+  SECTION("tiles")
+  {
+    canvas.setTiled(true);
+    CHECK(canvas.tiled());
+    // half a copy fits on each side
+    CHECK(canvas.zoom() == Catch::Approx(6.0));
+
+    SECTION("repeat the pixels of the document")
+    {
+      CHECK(colorAt(canvas, {3, 2}) == QColor{255, 0, 0});
+      CHECK(colorAt(canvas, {3, -6}) == QColor{255, 0, 0});
+      CHECK(colorAt(canvas, {3, 10}) == QColor{255, 0, 0});
+      CHECK(colorAt(canvas, {19, 2}) == QColor{255, 0, 0});
+      CHECK(colorAt(canvas, {20, 2}) == QColor{0, 0, 255});
+      CHECK(colorAt(canvas, {-1, -1}) == QColor{0, 0, 255});
+    }
+
+    SECTION("show changes")
+    {
+      document.beginStroke(0);
+      const auto rect = document.draw(
+        [](auto& layer) { return layer.setPixel(0, 0, RgbaB{0, 255, 0, 255}); });
+      document.endStroke();
+      canvas.documentDidChange(rect);
+      CHECK(colorAt(canvas, {16, 8}) == QColor{0, 255, 0});
+    }
+
+    SECTION("can be drawn on")
+    {
+      auto pixels = std::vector<QPoint>{};
+      QObject::connect(
+        &canvas, &PaintCanvas::strokeStarted, &canvas, [&](const auto& pixel) {
+          pixels.push_back(pixel);
+        });
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, positionOf(canvas, {-2, 9}));
+      CHECK(pixels == std::vector<QPoint>{{-2, 9}});
+    }
+
+    SECTION("go on forever, and turning them off returns to the document")
+    {
+      const auto drag = [&](const QPoint& from, const QPoint& to) {
+        QTest::mousePress(&canvas, Qt::MiddleButton, {}, from);
+        QTest::mouseMove(&canvas, to);
+        QTest::mouseRelease(&canvas, Qt::MiddleButton, {}, to);
+      };
+      for (auto i = 0; i < 5; ++i)
+      {
+        drag({10, 100}, {200, 100});
+      }
+      const auto center = canvas.pixelAt(QRectF{canvas.rect()}.center());
+      CHECK(center.x() >= 0);
+      CHECK(center.x() < 16);
+
+      canvas.setTiled(false);
+      CHECK(canvas.pixelAt(QRectF{canvas.rect()}.center()) == center);
+    }
+
+    SECTION("disappear again")
+    {
+      canvas.setTiled(false);
+      CHECK(canvas.zoom() == Catch::Approx(12.0));
+      CHECK(colorAt(canvas, {-1, 2}) == canvas.palette().color(QPalette::Base));
+    }
+  }
+
+  SECTION("mirror lines")
+  {
+    canvas.setMirrorLines(true, false);
+    auto shown = QImage{canvas.size(), QImage::Format_RGB32};
+    canvas.render(&shown);
+    canvas.setMirrorLines(false, false);
+    auto hidden = QImage{canvas.size(), QImage::Format_RGB32};
+    canvas.render(&hidden);
+    CHECK(shown != hidden);
+    CHECK(shown.copy(0, 0, 100, 200) == hidden.copy(0, 0, 100, 200));
+  }
+
   SECTION("panning")
   {
     auto started = QSignalSpy{&canvas, &PaintCanvas::strokeStarted};

@@ -127,7 +127,14 @@ void PaintCanvas::documentDidChange(const paint::PaintRect& rect)
   else
   {
     const auto imageRect = QRectF(changed.x, changed.y, changed.width, changed.height);
-    update(widgetRect(imageRect).toAlignedRect().adjusted(-1, -1, 1, 1));
+    if (m_tiles.opacity > 0.0)
+    {
+      update();
+    }
+    else
+    {
+      update(widgetRect(imageRect).toAlignedRect().adjusted(-1, -1, 1, 1));
+    }
   }
 }
 
@@ -150,6 +157,28 @@ void PaintCanvas::zoomToFit()
 {
   m_fitted = true;
   setTargetView(fittedView(), true);
+}
+
+bool PaintCanvas::tiled() const
+{
+  return m_tiles.visible;
+}
+
+void PaintCanvas::setTiled(const bool tiled)
+{
+  if (tiled != m_tiles.visible)
+  {
+    // Without the copies, the view must return to the image itself
+    moveToNearestTile();
+    setFade(m_tiles, tiled);
+    setTargetView(m_fitted ? fittedView() : m_targetView, true);
+  }
+}
+
+void PaintCanvas::setMirrorLines(const bool mirrorX, const bool mirrorY)
+{
+  setFade(m_mirrorX, mirrorX);
+  setFade(m_mirrorY, mirrorY);
 }
 
 QPoint PaintCanvas::pixelAt(const QPointF& position) const
@@ -225,37 +254,109 @@ void PaintCanvas::paintEvent(QPaintEvent* event)
     return;
   }
 
-  const auto zoom = std::exp2(m_view.logZoom);
-  const auto topLeft = pixelAt(event->rect().topLeft());
-  const auto bottomRight = pixelAt(event->rect().bottomRight());
-  const auto source = QRect{topLeft, bottomRight}.intersected(m_image.rect());
-  if (source.isEmpty())
-  {
-    return;
-  }
+  // All visible pixels, which can lie outside of the image
+  const auto pixels =
+    QRect{pixelAt(event->rect().topLeft()), pixelAt(event->rect().bottomRight())};
+  const auto source = pixels.intersected(m_image.rect());
 
+  if (m_tiles.opacity > 0.0)
+  {
+    paintTiles(painter, pixels);
+  }
+  if (!source.isEmpty())
+  {
+    paintImage(painter, source);
+  }
+  if (m_mirrorX.opacity > 0.0 || m_mirrorY.opacity > 0.0)
+  {
+    paintMirrorLines(painter, pixels);
+  }
+}
+
+void PaintCanvas::paintImage(QPainter& painter, const QRect& source) const
+{
   static const auto checkerboard = makeCheckerboard();
   const auto target = widgetRect(QRectF{source});
   painter.fillRect(target, checkerboard);
 
-  painter.setRenderHint(QPainter::SmoothPixmapTransform, zoom < 1.0);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform, std::exp2(m_view.logZoom) < 1.0);
   painter.drawImage(target, m_image, QRectF{source});
+  paintGrid(painter, source, 1.0);
+}
 
-  if (zoom >= MinGridZoom)
+/** Paints the copies around the image. */
+void PaintCanvas::paintTiles(QPainter& painter, const QRect& pixels) const
+{
+  static const auto checkerboard = makeCheckerboard();
+  const auto zoom = std::exp2(m_view.logZoom);
+  const auto target = widgetRect(QRectF{pixels});
+
+  painter.save();
+  painter.setOpacity(std::clamp(m_tiles.opacity, 0.0, 1.0));
+  painter.fillRect(target, checkerboard);
+
+  // One brush is much faster than many copies if the image is small
+  auto brush = QBrush{m_image};
+  brush.setTransform(
+    QTransform::fromTranslate(origin().x(), origin().y()).scale(zoom, zoom));
+  painter.setRenderHint(QPainter::SmoothPixmapTransform, zoom < 1.0);
+  painter.fillRect(target, brush);
+  paintGrid(painter, pixels, painter.opacity());
+  painter.restore();
+}
+
+void PaintCanvas::paintGrid(
+  QPainter& painter, const QRect& pixels, const double opacity) const
+{
+  const auto zoom = std::exp2(m_view.logZoom);
+  if (zoom < MinGridZoom)
   {
-    painter.setPen(QPen{QColor{128, 128, 128, 96}, 0});
-    for (auto x = source.left(); x <= source.right() + 1; ++x)
-    {
-      const auto position = origin().x() + x * zoom;
-      painter.drawLine(
-        QPointF{position, target.top()}, QPointF{position, target.bottom()});
-    }
-    for (auto y = source.top(); y <= source.bottom() + 1; ++y)
-    {
-      const auto position = origin().y() + y * zoom;
-      painter.drawLine(
-        QPointF{target.left(), position}, QPointF{target.right(), position});
-    }
+    return;
+  }
+
+  const auto target = widgetRect(QRectF{pixels});
+  painter.setOpacity(opacity);
+  painter.setPen(QPen{QColor{128, 128, 128, 96}, 0});
+  for (auto x = pixels.left(); x <= pixels.right() + 1; ++x)
+  {
+    const auto position = origin().x() + x * zoom;
+    painter.drawLine(QPointF{position, target.top()}, QPointF{position, target.bottom()});
+  }
+  for (auto y = pixels.top(); y <= pixels.bottom() + 1; ++y)
+  {
+    const auto position = origin().y() + y * zoom;
+    painter.drawLine(QPointF{target.left(), position}, QPointF{target.right(), position});
+  }
+}
+
+void PaintCanvas::paintMirrorLines(QPainter& painter, const QRect& pixels) const
+{
+  const auto target = widgetRect(QRectF{pixels});
+  const auto image = widgetRect(QRectF{m_image.rect()});
+
+  // Dark and light, so that the lines can be seen on any texture
+  const auto drawLine = [&](const QPointF& start, const QPointF& end) {
+    painter.setPen(QPen{QColor{0, 0, 0, 160}, 3.0, Qt::SolidLine, Qt::FlatCap});
+    painter.drawLine(start, end);
+    painter.setPen(QPen{QColor{255, 255, 255, 220}, 1.0, Qt::SolidLine, Qt::FlatCap});
+    painter.drawLine(start, end);
+  };
+
+  painter.setOpacity(std::clamp(m_mirrorX.opacity, 0.0, 1.0));
+  if (m_mirrorX.opacity > 0.0)
+  {
+    const auto x = image.center().x();
+    drawLine(
+      {x, std::max(image.top(), target.top())},
+      {x, std::min(image.bottom(), target.bottom())});
+  }
+  painter.setOpacity(std::clamp(m_mirrorY.opacity, 0.0, 1.0));
+  if (m_mirrorY.opacity > 0.0)
+  {
+    const auto y = image.center().y();
+    drawLine(
+      {std::max(image.left(), target.left()), y},
+      {std::min(image.right(), target.right()), y});
   }
 }
 
@@ -426,9 +527,11 @@ PaintCanvas::View PaintCanvas::fittedView() const
     return {};
   }
 
+  // Tiles need half a copy on each side to show how they fit together
+  const auto count = m_tiles.visible ? 2 : 1;
   const auto zoom = std::min(
-    double(width() - 2 * FitMargin) / m_image.width(),
-    double(height() - 2 * FitMargin) / m_image.height());
+    double(width() - 2 * FitMargin) / (m_image.width() * count),
+    double(height() - 2 * FitMargin) / (m_image.height() * count));
 
   // The highest level that fits, or the lowest level if none does
   const auto it = std::ranges::upper_bound(ZoomLevels, zoom);
@@ -436,9 +539,14 @@ PaintCanvas::View PaintCanvas::fittedView() const
   return {std::log2(level), QRectF{m_image.rect()}.center()};
 }
 
-/** Keeps a part of the image in view. */
+/** Keeps a part of the image in view. Tiles go on forever. */
 QPointF PaintCanvas::clampCenter(const QPointF& center) const
 {
+  if (m_tiles.visible)
+  {
+    return center;
+  }
+
   return {
     std::clamp(center.x(), 0.0, double(m_image.width())),
     std::clamp(center.y(), 0.0, double(m_image.height()))};
@@ -496,7 +604,54 @@ void PaintCanvas::pan(const QPointF& delta)
     const auto oldCenter = m_targetView.center;
     m_targetView.center = clampCenter(oldCenter - offset);
     m_view.center += m_targetView.center - oldCenter;
+    if (!m_strokePixel)
+    {
+      // The pixels of a stroke must stay comparable
+      moveToNearestTile();
+    }
     update();
+  }
+}
+
+/** Moves the view by whole tiles, which cannot be seen, to the image itself. */
+void PaintCanvas::moveToNearestTile()
+{
+  if (m_tiles.visible && !m_image.isNull())
+  {
+    const auto offset = QPointF{
+      std::floor(m_targetView.center.x() / m_image.width()) * m_image.width(),
+      std::floor(m_targetView.center.y() / m_image.height()) * m_image.height()};
+    m_targetView.center -= offset;
+    m_view.center -= offset;
+  }
+}
+
+void PaintCanvas::setFade(Fade& fade, const bool visible)
+{
+  fade.visible = visible;
+  if (animationsEnabled() && isVisible())
+  {
+    startAnimation();
+  }
+  else
+  {
+    fade.opacity = visible ? 1.0 : 0.0;
+    fade.velocity = 0.0;
+    update();
+  }
+}
+
+bool PaintCanvas::animationsEnabled() const
+{
+  return style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, this) > 0;
+}
+
+void PaintCanvas::startAnimation()
+{
+  if (!m_animationTimer->isActive())
+  {
+    m_animationClock.start();
+    m_animationTimer->start();
   }
 }
 
@@ -510,19 +665,13 @@ void PaintCanvas::setTargetView(const View& view, const bool animate)
     m_targetView.center = clampCenter(view.center);
   }
 
-  const auto animationsEnabled =
-    style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, this) > 0;
-  if (animate && animationsEnabled && isVisible())
+  if (animate && animationsEnabled() && isVisible())
   {
-    if (!m_animationTimer->isActive())
-    {
-      m_animationClock.start();
-      m_animationTimer->start();
-    }
+    startAnimation();
   }
   else
   {
-    m_animationTimer->stop();
+    // The timer stops by itself, because something can still be fading
     m_view = m_targetView;
     m_velocity = {};
   }
@@ -545,9 +694,25 @@ void PaintCanvas::animate()
   moveOnSpring(
     m_view.center.ry(), m_velocity.center.ry(), m_targetView.center.y(), seconds);
 
+  auto fading = false;
+  for (auto* fade : {&m_tiles, &m_mirrorX, &m_mirrorY})
+  {
+    const auto target = fade->visible ? 1.0 : 0.0;
+    moveOnSpring(fade->opacity, fade->velocity, target, seconds);
+    if (std::abs(fade->opacity - target) < 0.01)
+    {
+      fade->opacity = target;
+      fade->velocity = 0.0;
+    }
+    else
+    {
+      fading = true;
+    }
+  }
+
   const auto distance = (m_view.center - m_targetView.center) * zoom();
   if (
-    std::abs(m_view.logZoom - m_targetView.logZoom) < 0.001
+    !fading && std::abs(m_view.logZoom - m_targetView.logZoom) < 0.001
     && std::abs(distance.x()) < 0.5 && std::abs(distance.y()) < 0.5)
   {
     m_animationTimer->stop();

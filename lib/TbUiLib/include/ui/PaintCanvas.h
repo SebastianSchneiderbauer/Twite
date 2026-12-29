@@ -30,6 +30,7 @@
 
 #include <optional>
 
+class QPainter;
 class QTimer;
 
 namespace tb::paint
@@ -46,6 +47,10 @@ namespace tb::ui
  * can lie outside of the document.
  *
  * The document is fitted into the canvas until the user zooms or pans.
+ *
+ * The document can be repeated in all directions, to show what it looks like on a large
+ * wall. The user can draw on the copies too, and then the reported pixels are the ones
+ * that lie outside of the document.
  */
 class PaintCanvas : public QWidget
 {
@@ -72,6 +77,17 @@ private:
   View m_view;
   View m_targetView;
   View m_velocity;
+
+  /** Something that fades in and out. */
+  struct Fade
+  {
+    double opacity = 0.0;
+    double velocity = 0.0;
+    bool visible = false;
+  };
+  Fade m_tiles;
+  Fade m_mirrorX;
+  Fade m_mirrorY;
   bool m_fitted = true;
   QTimer* m_animationTimer = nullptr;
   QElapsedTimer m_animationClock;
@@ -96,6 +112,13 @@ public:
   void zoomIn();
   void zoomOut();
   void zoomToFit();
+
+  /** Whether the document is repeated in all directions. */
+  bool tiled() const;
+  void setTiled(bool tiled);
+
+  /** Shows the lines at which strokes are mirrored. */
+  void setMirrorLines(bool mirrorX, bool mirrorY);
 
   /** The pixel at the given widget position. */
   QPoint pixelAt(const QPointF& position) const;
@@ -139,9 +162,18 @@ private:
   void zoomTo(double zoom, const QPointF& anchor);
   void zoomBySteps(int steps, const QPointF& anchor);
   void pan(const QPointF& delta);
+  void moveToNearestTile();
   void setTargetView(const View& view, bool animate);
+  void setFade(Fade& fade, bool visible);
+  bool animationsEnabled() const;
+  void startAnimation();
   void animate();
   void updateCursor();
+
+  void paintImage(QPainter& painter, const QRect& source) const;
+  void paintTiles(QPainter& painter, const QRect& pixels) const;
+  void paintGrid(QPainter& painter, const QRect& pixels, double opacity) const;
+  void paintMirrorLines(QPainter& painter, const QRect& pixels) const;
 };
 
 } // namespace tb::ui
