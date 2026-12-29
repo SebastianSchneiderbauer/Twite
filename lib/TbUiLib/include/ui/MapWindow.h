@@ -382,6 +382,7 @@ public:
   void debugThrowExceptionDuringCommand();
   void debugSetWindowSize();
   void debugShowPalette();
+  void debugScribbleOnTexture();
 
   void focusChange(QWidget* oldFocus, QWidget* newFocus);
 

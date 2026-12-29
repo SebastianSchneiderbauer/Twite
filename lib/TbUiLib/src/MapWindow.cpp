@@ -41,7 +41,9 @@
 
 #include "base/PreferenceManager.h"
 #include "gl/GlManager.h"
+#include "gl/Material.h"
 #include "gl/ResourceManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/Autosaver.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
@@ -67,6 +69,7 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Patches.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/Node.h"
 #include "mdl/PasteType.h"
@@ -85,6 +88,7 @@
 #include "ui/CompilationDialog.h"
 #include "ui/Console.h"
 #include "ui/CrashReporter.h"
+#include "ui/DebugScribble.h"
 #include "ui/EdgeTool.h"
 #include "ui/FaceInspector.h"
 #include "ui/FaceTool.h"
@@ -2388,6 +2392,27 @@ void MapWindow::debugShowPalette()
 {
   auto* window = new DebugPaletteWindow{this};
   showModelessDialog(window);
+}
+
+void MapWindow::debugScribbleOnTexture()
+{
+  auto& map = m_document->map();
+  const auto faces = map.selection().allBrushFaces();
+  if (faces.empty())
+  {
+    logger().info() << "Select a brush or a face to scribble on its texture";
+    return;
+  }
+
+  static auto stroke = size_t(0);
+
+  const auto& materialName = faces.front().face().materialName();
+  auto* material = map.assetManager().materialManager().material(materialName);
+  auto* texture = gl::getTexture(material);
+  if (!texture || !scribbleOnTexture(*texture, stroke++))
+  {
+    logger().info() << "Cannot scribble on material '" << materialName << "'";
+  }
 }
 
 void MapWindow::focusChange(QWidget* /* oldFocus */, QWidget* newFocus)

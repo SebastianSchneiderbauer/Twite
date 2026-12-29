@@ -2022,6 +2022,15 @@ void ActionManager::createDebugMenu()
     [](auto& context) { context.mapWindow().debugShowPalette(); },
     [](const auto& context) { return context.hasDocument(); },
   }));
+  debugMenu.addItem(addAction(
+    Action{
+      "Menu/Debug/Scribble on Texture",
+      "Scribble on Texture",
+      ActionContext::Any,
+      KeySequence{},
+      [](auto& context) { context.mapWindow().debugScribbleOnTexture(); },
+      [](const auto& context) { return context.hasDocument(); },
+    }));
 #endif
 }
 
