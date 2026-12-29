@@ -140,7 +140,7 @@ paint::Brush PaintToolOptions::brush(const PaintTool tool) const
 
 void PaintToolOptions::setBrush(const PaintTool tool, const paint::Brush& brush)
 {
-  (tool == PaintTool::Eraser ? m_eraser : m_pencil) = {
+  (tool == PaintTool::Eraser ? m_eraser : m_pencil) = paint::Brush{
     std::clamp(brush.size, 1, paint::Brush::MaxSize), std::clamp(brush.opacity, 1, 100)};
   updateBrushControls();
 }
