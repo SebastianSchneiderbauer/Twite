@@ -1,0 +1,9 @@
+twite.webp and the Twite icons that make_icons.py creates from it are based on this photo:
+
+  Title:   DSC_2917-2-Edit-Edit.jpg
+  Author:  peterichman, https://www.flickr.com/photos/145489125@N03/
+  Source:  https://www.flickr.com/photos/145489125@N03/53540050139/
+  License: CC BY-SA 2.0, https://creativecommons.org/licenses/by-sa/2.0/
+
+Changes: one bird cut out, turned black and white, colored brownish orange and placed on a
+plain background. The changed versions are licensed under CC BY-SA 2.0 too.

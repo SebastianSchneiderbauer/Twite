@@ -90,7 +90,8 @@ StackWalker (C++ stack trace analyzer)<br />
 CMake (Cross platform build manager)<br />
 Pandoc (Universal document converter)<br />
 Source Sans Pro (Font)<br />
-Font Awesome 5 Free (Icons)<br />)");
+Font Awesome 5 Free (Icons)<br />
+Twite logo: photo by peterichman, flickr.com/photos/145489125@N03/53540050139, changed, CC BY-SA 2.0, creativecommons.org/licenses/by-sa/2.0<br />)");
   setWindowIconTB(this);
 
   auto* infoPanel = new AppInfoPanel{m_appController};

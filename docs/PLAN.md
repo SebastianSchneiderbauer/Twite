@@ -183,7 +183,7 @@ The clone must be complete, not shallow, and the tag must be there: the build re
 
 - [ ] **Baseline.** Build the `TrenchBroom` target unchanged with Qt 6.10, and with GCC 13 or later on Linux. Run all tests and note any that already fail. Done on macOS: all pass except `IssueBrowserView`, which crashes at random in upstream too. Linux and Windows are still open. Don't set `CCACHE_BASEDIR` locally, it breaks the `Unzip` test.
 - [ ] **CI.** Remove `pr-bot`, `cherry-pick`, `pr-build-feedback` and `clean-commit`. Strip signing, notarization and manual deployment from the three platform workflows, then turn Actions on. The files are done; Actions cannot run yet.
-- [x] **App identity.** Change the name and domain in `app/TrenchBroom/src/Main.cpp`, and the output name in `app/TrenchBroom/CMakeLists.txt`. Update the desktop, plist and Windows resource files. Use a placeholder icon for now.
+- [x] **App identity.** Change the name and domain in `app/TrenchBroom/src/Main.cpp`, and the output name in `app/TrenchBroom/CMakeLists.txt`. Update the desktop, plist and Windows resource files. The icons are made by `graphics/twite/make_icons.py` in the app’s resources from a photo under CC BY-SA 2.0, so the credit in the README and the About dialog must stay, and the icons keep that license.
 - [x] **Settings folder.** In `SystemPaths.cpp`, change `.TrenchBroom` to `.twite`, plus the log file name and the shared data folder.
 - [x] **Visible text.** Update `AppInfoPanel.cpp`, `AboutDialog.cpp`, `ActionManager.cpp` and `CrashDialog.cpp`. The About dialog credits Kristian Duske and the TrenchBroom contributors and links to both repositories.
 - [x] **Crash reports.** `CrashDialog.cpp` opens a new issue on TrenchBroom’s tracker. Point it at the Twite repository.

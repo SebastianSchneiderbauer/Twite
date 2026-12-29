@@ -68,7 +68,7 @@ The [TrenchBroom manual](https://trenchbroom.github.io/manual/latest) covers eve
 
 ## License
 
-GPLv3 or later, like TrenchBroom. See [LICENSE.txt](LICENSE.txt).
+GPLv3 or later, like TrenchBroom. See [LICENSE.txt](LICENSE.txt). The Twite logo and the icons made from it are licensed under [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) instead, see the credits.
 
 ## Compiling
 
@@ -89,6 +89,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more information.
 - [Catch2](https://github.com/catchorg/Catch2)
 - [CMake](https://cmake.org/)
 - [Pandoc](https://www.pandoc.org/)
+- Logo: [photo of flying twites](https://www.flickr.com/photos/145489125@N03/53540050139/) by [peterichman](https://www.flickr.com/photos/145489125@N03/), [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/). One bird was cut out, colored brownish orange and placed on a plain background.
 - Quake icons by [Th3 ProphetMan](https://www.deviantart.com/th3-prophetman)
 - Hexen 2 icon by [thedoctor45](https://www.deviantart.com/thedoctor45)
 - [Source Sans Pro](https://fonts.google.com/specimen/Source+Sans+Pro) font
