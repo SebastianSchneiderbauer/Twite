@@ -243,6 +243,7 @@ The files come first, without any user interface, because a mistake here could d
   - The colours are all colours, those of the open texture, or a number of the image's own colours. Game palettes and the fullbright rules come with WAD support.
   - With fewer colours, translucent pixels become opaque or transparent.
   - An image always becomes a new texture. Pasting into a layer is not possible yet.
+- [x] **More tools.** Line, rectangle, select and move, and pixel-perfect strokes.
 - [x] **Symmetry, wrap-around drawing and tiled preview.** Three buttons next to the palette switch them, or the keys T, X and Y.
   - One button repeats the texture in all directions and turns on wrap-around drawing. Strokes on the copies change the texture itself, and fills cross its edges.
   - Strokes and fills can be mirrored from left to right, from top to bottom, or both. The lines are always in the middle of the texture.
@@ -260,7 +261,9 @@ Still open, to be solved with saving in milestone 4 at the latest:
 
 *View > Toggle Texture Editor* (Ctrl+6, or Cmd+6 on macOS) shows the pane, which is hidden at first. It follows the current material, so it shows the texture of the last selected face or the texture clicked in the browser. Selecting a whole brush doesn’t change it.
 
-- **Tools:** B pencil, E eraser, I eyedropper, G fill. The eyedropper returns to the previous tool after picking, and holding Alt picks a colour with any tool. Fill covers the connected area of exactly the same colour.
+- **Tools:** B pencil, E eraser, N line, R rectangle, G fill, S select and move, I eyedropper. Pressing R again switches between an outline and a filled rectangle. Shift makes lines straight, and rectangles and selections square. The eyedropper returns to the previous tool after picking, and holding Alt picks a colour with any tool. Fill covers the connected area of exactly the same colour.
+- **Pixel-perfect strokes:** the pencil and the eraser leave out doubled corner pixels. The P key or the button beside the tiles switches this off. It's on at first, and the app remembers it.
+- **Selection:** a rectangle that belongs to the select tool, so choosing another tool removes it. Dragging moves the pixels of the active layer. The arrow keys move them by one pixel, or by eight with Shift, and Delete erases them. Pixels that were covered come back when the selection is moved on, until something else is changed. Cmd+A selects the whole texture. Copying a selection is not possible yet.
 - **Eraser:** makes pixels transparent, which show up as holes in the map right away. Formats without transparency need a rule for this once saving is added.
 - **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
 - **Layers:** the *Layers* button or L shows the panel. Strokes go to the selected layer, and a hidden layer refuses them. Drag a row to reorder it, double-click it to rename it. With the list focused: arrows select, Alt with arrows moves, Space hides, Return renames, Delete removes. Dragging the opacity slider is one undo step. *Merge down* needs both layers to be visible.

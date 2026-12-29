@@ -34,8 +34,11 @@ enum class PaintTool
 {
   Pencil,
   Eraser,
-  Eyedropper,
+  Line,
+  Rectangle,
   Fill,
+  Select,
+  Eyedropper,
 };
 
 /** Shows the paint tools and marks the current one. */
@@ -44,6 +47,8 @@ class PaintToolBar : public QWidget
   Q_OBJECT
 private:
   PaintTool m_tool = PaintTool::Pencil;
+
+  bool m_rectangleFilled = false;
 
   // In the order of the tools
   std::vector<QToolButton*> m_buttons;
@@ -59,6 +64,10 @@ public:
 
   PaintTool tool() const;
   void setTool(PaintTool tool);
+
+  /** Whether the rectangle tool fills the rectangle. */
+  bool rectangleFilled() const;
+  void setRectangleFilled(bool filled);
 
 signals:
   /** Emitted if the user chooses a tool, but not by setTool. */

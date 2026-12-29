@@ -24,8 +24,10 @@
 
 #include "base/Color.h"
 #include "base/NotifierConnection.h"
+#include "paint/FreehandStroke.h"
 #include "paint/PaintImage.h"
 #include "paint/PaintRect.h"
+#include "paint/PaintSelection.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintToolBar.h"
 
@@ -93,6 +95,17 @@ private:
   // stroke doesn't draw because the active layer is hidden.
   std::optional<PaintTool> m_strokeTool;
   bool m_strokeUsedColor = false;
+  QPoint m_strokeStart;
+  std::optional<paint::FreehandStroke> m_freehandStroke;
+
+  // Exists only while the select tool is used
+  paint::PaintSelection m_selection;
+  paint::PaintRect m_selectionBeforeStroke;
+  bool m_movesSelection = false;
+
+  // Any other change of the document ends moving the selected pixels
+  bool m_isEditingSelection = false;
+
   QColor m_colorBeforeStroke;
 
   // The eyedropper gives way to this tool after picking a colour
@@ -115,6 +128,7 @@ private:
   QWidget* m_messagePanel = nullptr;
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
+  QToolButton* m_pixelPerfectButton = nullptr;
   QToolButton* m_tilesButton = nullptr;
   QToolButton* m_mirrorXButton = nullptr;
   QToolButton* m_mirrorYButton = nullptr;
@@ -147,6 +161,10 @@ public:
   /** The index of the layer on which strokes are drawn. */
   size_t activeLayer() const;
   void setActiveLayer(size_t layer);
+
+  /** The selected pixels, or an empty rectangle. */
+  const paint::PaintRect& selection() const;
+  void selectAll();
 
   bool canFork() const;
 
@@ -216,6 +234,23 @@ private:
   void updateFormMessage();
   void createTexture();
   void closeForm();
+
+  /** Tells the user why not if the active layer is hidden. */
+  bool canDrawOnActiveLayer();
+
+  /** The second corner or end of a shape, which the shift key makes regular. */
+  QPoint shapeEnd(const QPoint& pixel) const;
+
+  /** Returns whether anything was drawn. */
+  bool drawShape(const QPoint& pixel);
+
+  void setSelection(const paint::PaintRect& selection);
+  void updateSelection();
+  paint::PaintRect editSelection(
+    const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
+  void moveSelection(int x, int y);
+  void eraseSelection();
+  bool handleSelectionKey(QKeyEvent* event);
 
   void startStroke(const QPoint& pixel);
   void continueStroke(const QPoint& from, const QPoint& to);

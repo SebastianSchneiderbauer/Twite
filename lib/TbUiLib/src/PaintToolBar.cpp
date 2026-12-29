@@ -26,6 +26,7 @@
 #include <QToolButton>
 
 #include "ui/BitmapButton.h"
+#include "ui/ImageUtils.h"
 #include "ui/Spring.h"
 
 #include "kd/contracts.h"
@@ -48,11 +49,18 @@ PaintToolBar::PaintToolBar(QWidget* parent)
   addTool(PaintTool::Pencil, "PaintPencil.svg", tr("Pencil (B)"));
   addTool(PaintTool::Eraser, "PaintEraser.svg", tr("Eraser (E)"));
   addTool(
+    PaintTool::Line, "PaintLine.svg", tr("Line (N), hold Shift for a straight one"));
+  addTool(
+    PaintTool::Rectangle,
+    "PaintRectangle.svg",
+    tr("Rectangle (R), choose it again to fill it, hold Shift for a square"));
+  addTool(PaintTool::Fill, "PaintFill.svg", tr("Fill (G)"));
+  addTool(PaintTool::Select, "PaintSelect.svg", tr("Select and move (S)"));
+  addTool(
     PaintTool::Eyedropper,
     "PaintEyedropper.svg",
     tr("Eyedropper (I), or hold %1 with any tool")
       .arg(QKeySequence{Qt::ALT}.toString(QKeySequence::NativeText).remove('+')));
-  addTool(PaintTool::Fill, "PaintFill.svg", tr("Fill (G)"));
   currentButton()->setChecked(true);
 
   m_animationTimer->setInterval(8);
@@ -88,6 +96,18 @@ void PaintToolBar::setTool(const PaintTool tool)
   }
 }
 
+bool PaintToolBar::rectangleFilled() const
+{
+  return m_rectangleFilled;
+}
+
+void PaintToolBar::setRectangleFilled(const bool filled)
+{
+  m_rectangleFilled = filled;
+  m_buttons[size_t(PaintTool::Rectangle)]->setIcon(
+    loadSVGIcon(filled ? "PaintRectangleFilled.svg" : "PaintRectangle.svg"));
+}
+
 void PaintToolBar::paintEvent(QPaintEvent*)
 {
   auto color = palette().color(QPalette::WindowText);
@@ -120,6 +140,19 @@ void PaintToolBar::addTool(
   button->setAutoExclusive(true);
   // Drawing goes on in the canvas, so it must keep the focus
   button->setFocusPolicy(Qt::NoFocus);
+  if (tool == PaintTool::Rectangle)
+  {
+    // It's chosen before the click ends, so remember what it was before
+    connect(button, &QToolButton::pressed, this, [this, button]() {
+      button->setProperty("wasChecked", m_tool == PaintTool::Rectangle);
+    });
+    connect(button, &QToolButton::clicked, this, [this, button]() {
+      if (button->property("wasChecked").toBool())
+      {
+        setRectangleFilled(!m_rectangleFilled);
+      }
+    });
+  }
   connect(button, &QToolButton::clicked, this, &PaintToolBar::toolClicked);
   // Assistive technology checks the button without clicking on it
   connect(button, &QToolButton::toggled, this, [this, tool](const auto checked) {

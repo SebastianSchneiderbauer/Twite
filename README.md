@@ -10,7 +10,7 @@ Twite is in early development and has no releases yet, so you have to [build it 
 
 Open the texture editor with *View > Toggle Texture Editor*, then select a face or click a texture in the browser.
 
-- **Paint:** pencil (B), eraser (E), eyedropper (I) and fill (G), with a palette of the texture's colours, a pixel grid and zoom. Textures have their own undo history.
+- **Paint:** pencil (B), eraser (E), line (N), rectangle (R), fill (G), select and move (S) and eyedropper (I), with a palette of the texture's colours, a pixel grid and zoom. Textures have their own undo history.
 - **Layers:** the *Layers* button (L) shows them. Add, hide, rename, reorder and merge layers, and set their opacity. A texture with layers keeps them in an OpenRaster file (`textures_src/<name>.ora`), the open format that Krita and GIMP use too.
 - **Seamless textures:** repeat the texture in all directions (T) and draw across its edges. Strokes can also be mirrored (X and Y).
 - **Import:** *File > Import Image...*, or drop or paste an image into the texture editor. A preview shows the result while you choose the size, the part of the image, the colours and the dithering.

@@ -81,7 +81,7 @@ namespace
 
 constexpr auto MaxPaletteSize = size_t(256);
 constexpr auto PaletteCellSize = 14;
-constexpr auto PaletteHeight = 82;
+constexpr auto PaletteHeight = 4 * PaletteCellSize;
 
 RgbaB toRgba(const QColor& color)
 {
@@ -173,16 +173,14 @@ protected:
   }
 };
 
-paint::PaintRect drawLine(
-  paint::PaintDocument& document,
-  const QPoint& from,
-  const QPoint& to,
-  const RgbaB& color,
-  const paint::StrokeOptions& options)
+/** The rectangle with the given pixels in two opposite corners. */
+paint::PaintRect rectBetween(const QPoint& start, const QPoint& end)
 {
-  return document.draw([&](auto& image) {
-    return image.drawLine(from.x(), from.y(), to.x(), to.y(), color, options);
-  });
+  return {
+    std::min(start.x(), end.x()),
+    std::min(start.y(), end.y()),
+    std::abs(end.x() - start.x()) + 1,
+    std::abs(end.y() - start.y()) + 1};
 }
 
 } // namespace
@@ -226,6 +224,10 @@ PaintTool TextureEditor::tool() const
 void TextureEditor::setTool(const PaintTool tool)
 {
   m_toolBar->setTool(tool);
+  if (tool != PaintTool::Select)
+  {
+    setSelection({});
+  }
   if (tool != PaintTool::Eyedropper)
   {
     m_previousTool = tool;
@@ -253,7 +255,9 @@ void TextureEditor::undo()
   }
   else if (canUndo())
   {
-    m_paintSession.edit(m_materialName, [](auto& document) { return document.undo(); });
+    editSelection([](auto& document) { return document.undo(); });
+    m_selection.undoMove();
+    updateSelection();
   }
 }
 
@@ -262,7 +266,9 @@ void TextureEditor::redo()
   m_canReplaceOpacity = false;
   if (canRedo())
   {
-    m_paintSession.edit(m_materialName, [](auto& document) { return document.redo(); });
+    editSelection([](auto& document) { return document.redo(); });
+    m_selection.redoMove();
+    updateSelection();
   }
 }
 
@@ -278,9 +284,25 @@ void TextureEditor::setActiveLayer(const size_t layer)
   {
     m_canvas->finishStroke();
     m_canReplaceOpacity = false;
+    m_selection.release();
     m_activeLayer = layer;
     m_activeImage = &document->layers()[layer].image();
     updateLayers();
+  }
+}
+
+const paint::PaintRect& TextureEditor::selection() const
+{
+  return m_selection.rect();
+}
+
+void TextureEditor::selectAll()
+{
+  if (const auto* document = paintDocument(); document && !isImporting())
+  {
+    m_canvas->finishStroke();
+    setTool(PaintTool::Select);
+    setSelection(document->bounds());
   }
 }
 
@@ -362,7 +384,8 @@ QByteArray TextureEditor::saveState() const
 {
   auto result = QByteArray{};
   auto stream = QDataStream{&result, QIODevice::WriteOnly};
-  stream << isVisible() << m_layersButton->isChecked() << m_tilesButton->isChecked();
+  stream << isVisible() << m_layersButton->isChecked() << m_tilesButton->isChecked()
+         << m_pixelPerfectButton->isChecked();
   return result;
 }
 
@@ -382,6 +405,10 @@ bool TextureEditor::restoreState(const QByteArray& state)
     stream >> layersVisible >> tiled;
     m_layersButton->setChecked(layersVisible);
     m_tilesButton->setChecked(tiled);
+
+    auto pixelPerfect = true;
+    stream >> pixelPerfect;
+    m_pixelPerfectButton->setChecked(pixelPerfect || stream.status() != QDataStream::Ok);
     return true;
   }
 
@@ -407,6 +434,10 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
   }
 
   // The canvas passes on the keys that it doesn't use
+  if (handleSelectionKey(event))
+  {
+    return;
+  }
   if (
     event->modifiers() == Qt::NoModifier && !m_canvas->strokeActive()
     && !m_materialName.empty())
@@ -424,6 +455,22 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
       return;
     case Qt::Key_G:
       setTool(PaintTool::Fill);
+      return;
+    case Qt::Key_N:
+      setTool(PaintTool::Line);
+      return;
+    case Qt::Key_R:
+      if (tool() == PaintTool::Rectangle)
+      {
+        m_toolBar->setRectangleFilled(!m_toolBar->rectangleFilled());
+      }
+      setTool(PaintTool::Rectangle);
+      return;
+    case Qt::Key_S:
+      setTool(PaintTool::Select);
+      return;
+    case Qt::Key_P:
+      m_pixelPerfectButton->toggle();
       return;
     case Qt::Key_L:
       m_layersButton->toggle();
@@ -575,6 +622,11 @@ void TextureEditor::createGui()
       button->setObjectName(objectName);
       return button;
     };
+  m_pixelPerfectButton = createOptionButton(
+    "TextureEditor_PixelPerfect",
+    "PaintPixelPerfect.svg",
+    tr("Draw thin lines without doubled corners (P)"));
+  m_pixelPerfectButton->setChecked(true);
   m_tilesButton = createOptionButton(
     "TextureEditor_Tiles",
     "PaintTiles.svg",
@@ -588,21 +640,27 @@ void TextureEditor::createGui()
     "PaintMirrorY.svg",
     tr("Mirror strokes from top to bottom (Y)"));
 
-  auto* optionLayout = new QVBoxLayout{};
-  optionLayout->setContentsMargins(
-    LayoutConstants::MediumHMargin, 0, LayoutConstants::WideHMargin, 0);
-  optionLayout->setSpacing(0);
-  optionLayout->addStretch(1);
-  optionLayout->addWidget(m_tilesButton);
-  optionLayout->addWidget(m_mirrorXButton);
-  optionLayout->addWidget(m_mirrorYButton);
-  optionLayout->addStretch(1);
+  auto* toolLayout = new QHBoxLayout{};
+  toolLayout->setContentsMargins(
+    LayoutConstants::MediumHMargin,
+    LayoutConstants::NarrowVMargin,
+    LayoutConstants::MediumHMargin,
+    LayoutConstants::NarrowVMargin);
+  toolLayout->setSpacing(0);
+  toolLayout->addWidget(m_toolBar);
+  toolLayout->addSpacing(LayoutConstants::WideHMargin);
+  toolLayout->addWidget(m_colorButton);
+  toolLayout->addStretch(1);
+  toolLayout->addWidget(m_pixelPerfectButton);
+  toolLayout->addWidget(m_tilesButton);
+  toolLayout->addWidget(m_mirrorXButton);
+  toolLayout->addWidget(m_mirrorYButton);
 
-  auto* footerLayout = new QHBoxLayout{};
+  auto* footerLayout = new QVBoxLayout{};
   footerLayout->setContentsMargins(0, 0, 0, 0);
   footerLayout->setSpacing(0);
-  footerLayout->addWidget(palettePanel, 1);
-  footerLayout->addLayout(optionLayout);
+  footerLayout->addLayout(toolLayout);
+  footerLayout->addWidget(palettePanel);
 
   m_footer = new QWidget{};
   m_footer->setLayout(footerLayout);
@@ -617,8 +675,6 @@ void TextureEditor::createGui()
   headerLayout->addWidget(m_nameLabel, 1);
   headerLayout->addWidget(m_forkButton);
   headerLayout->addWidget(m_layersButton);
-  headerLayout->addWidget(m_toolBar);
-  headerLayout->addWidget(m_colorButton);
   headerLayout->addWidget(m_zoomButton);
 
   m_header = new QWidget{};
@@ -685,6 +741,7 @@ void TextureEditor::createGui()
 
   connect(m_tilesButton, &QToolButton::toggled, this, [&](const bool checked) {
     m_canvas->finishStroke();
+    setSelection({});
     m_canvas->setTiled(checked);
   });
   for (auto* button : {m_mirrorXButton, m_mirrorYButton})
@@ -695,7 +752,8 @@ void TextureEditor::createGui()
         m_mirrorXButton->isChecked(), m_mirrorYButton->isChecked());
     });
   }
-  for (auto* button : {m_tilesButton, m_mirrorXButton, m_mirrorYButton})
+  for (auto* button :
+       {m_pixelPerfectButton, m_tilesButton, m_mirrorXButton, m_mirrorYButton})
   {
     // So that the shortcuts of the canvas work from now on
     connect(button, &QToolButton::clicked, this, [&]() { m_canvas->setFocus(); });
@@ -766,6 +824,10 @@ void TextureEditor::connectObservers()
     [&](const auto& changedDocument, const auto& rect) {
       if (&changedDocument == paintDocument())
       {
+        if (!m_isEditingSelection)
+        {
+          m_selection.release();
+        }
         m_canvas->documentDidChange(rect);
         updateName();
         updateLayers();
@@ -778,6 +840,7 @@ void TextureEditor::connectObservers()
         {
           // The document was loaded again
           updatePalette();
+          setSelection({});
         }
       }
     });
@@ -849,6 +912,7 @@ void TextureEditor::closeMaterial()
       m_newTexturePanel->setOpen(false);
     }
     m_canvas->setDocument(nullptr);
+    setSelection({});
     m_layerPanel->setDocument(nullptr, 0);
     m_paintSession.close(m_materialName);
     m_materialName.clear();
@@ -1130,6 +1194,158 @@ void TextureEditor::updatePaletteSelection()
   m_colorTable->setSelection({opaque(m_color)});
 }
 
+bool TextureEditor::canDrawOnActiveLayer()
+{
+  const auto& layer = paintDocument()->layers()[m_activeLayer];
+  if (!layer.visible())
+  {
+    m_layerPanel->list().shake(m_activeLayer);
+    QToolTip::showText(
+      QCursor::pos(),
+      tr("The layer \"%1\" is hidden. Show it to draw on it.")
+        .arg(QString::fromStdString(layer.name()).toHtmlEscaped()),
+      m_canvas);
+  }
+  return layer.visible();
+}
+
+QPoint TextureEditor::shapeEnd(const QPoint& pixel) const
+{
+  const auto offset = pixel - m_strokeStart;
+  const auto width = std::abs(offset.x());
+  const auto height = std::abs(offset.y());
+  if (!(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier))
+  {
+    return pixel;
+  }
+  if (m_strokeTool == PaintTool::Line && width >= 2 * height)
+  {
+    return {pixel.x(), m_strokeStart.y()};
+  }
+  if (m_strokeTool == PaintTool::Line && height >= 2 * width)
+  {
+    return {m_strokeStart.x(), pixel.y()};
+  }
+
+  const auto size = std::max(width, height);
+  return m_strokeStart
+         + QPoint{offset.x() < 0 ? -size : size, offset.y() < 0 ? -size : size};
+}
+
+bool TextureEditor::drawShape(const QPoint& pixel)
+{
+  const auto end = shapeEnd(pixel);
+  const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
+    return document.redraw([&](auto& image) {
+      if (m_strokeTool == PaintTool::Line)
+      {
+        return image.drawLine(
+          m_strokeStart.x(),
+          m_strokeStart.y(),
+          end.x(),
+          end.y(),
+          strokeColor(),
+          strokeOptions());
+      }
+      const auto shape = rectBetween(m_strokeStart, end);
+      return m_toolBar->rectangleFilled()
+               ? image.fillRect(shape, strokeColor(), strokeOptions())
+               : image.drawRect(shape, strokeColor(), strokeOptions());
+    });
+  });
+  return !rect.empty();
+}
+
+void TextureEditor::setSelection(const paint::PaintRect& selection)
+{
+  m_selection.select(selection);
+  updateSelection();
+}
+
+void TextureEditor::updateSelection()
+{
+  const auto& rect = m_selection.rect();
+  m_canvas->setSelection({rect.x, rect.y, rect.width, rect.height});
+}
+
+/** Changes the document without releasing the pixels that were moved. */
+paint::PaintRect TextureEditor::editSelection(
+  const std::function<paint::PaintRect(paint::PaintDocument&)>& edit)
+{
+  m_isEditingSelection = true;
+  const auto rect = m_paintSession.edit(m_materialName, edit);
+  m_isEditingSelection = false;
+  return rect;
+}
+
+void TextureEditor::moveSelection(const int x, const int y)
+{
+  if (canDrawOnActiveLayer())
+  {
+    m_canReplaceOpacity = false;
+    editSelection([&](auto& document) {
+      document.beginStroke(m_activeLayer);
+      const auto rect = m_selection.move(document, x, y, m_tilesButton->isChecked());
+      m_selection.finishMove(document.endStroke());
+      return rect;
+    });
+    updateSelection();
+  }
+}
+
+void TextureEditor::eraseSelection()
+{
+  if (canDrawOnActiveLayer())
+  {
+    m_canReplaceOpacity = false;
+    editSelection([&](auto& document) {
+      document.beginStroke(m_activeLayer);
+      const auto rect = m_selection.erase(document);
+      document.endStroke();
+      return rect;
+    });
+  }
+}
+
+/** Returns false if the key does nothing with the selection. */
+bool TextureEditor::handleSelectionKey(QKeyEvent* event)
+{
+  // The arrow keys belong to the keypad on macOS
+  const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+  if (
+    m_selection.rect().empty() || m_canvas->strokeActive()
+    || (modifiers != Qt::NoModifier && modifiers != Qt::ShiftModifier))
+  {
+    return false;
+  }
+
+  const auto distance = modifiers == Qt::ShiftModifier ? 8 : 1;
+  switch (event->key())
+  {
+  case Qt::Key_Left:
+    moveSelection(-distance, 0);
+    return true;
+  case Qt::Key_Right:
+    moveSelection(distance, 0);
+    return true;
+  case Qt::Key_Up:
+    moveSelection(0, -distance);
+    return true;
+  case Qt::Key_Down:
+    moveSelection(0, distance);
+    return true;
+  case Qt::Key_Delete:
+  case Qt::Key_Backspace:
+    eraseSelection();
+    return true;
+  case Qt::Key_Escape:
+    setSelection({});
+    return true;
+  default:
+    return false;
+  }
+}
+
 void TextureEditor::startStroke(const QPoint& pixel)
 {
   m_colorBeforeStroke = m_color;
@@ -1144,44 +1360,115 @@ void TextureEditor::startStroke(const QPoint& pixel)
     return;
   }
 
-  if (const auto& layer = paintDocument()->layers()[m_activeLayer]; !layer.visible())
+  m_strokeStart = pixel;
+  if (m_strokeTool == PaintTool::Select)
+  {
+    const auto bounds = paintDocument()->bounds();
+    const auto wrap = m_tilesButton->isChecked();
+    m_selectionBeforeStroke = m_selection.rect();
+    m_movesSelection = m_selection.contains(pixel.x(), pixel.y(), bounds, wrap);
+    if (!m_movesSelection)
+    {
+      // A click that doesn't become a drag only removes the selection
+      setSelection({});
+      return;
+    }
+  }
+
+  if (!canDrawOnActiveLayer())
   {
     m_strokeTool = std::nullopt;
-    m_layerPanel->list().shake(m_activeLayer);
-    QToolTip::showText(
-      QCursor::pos(),
-      tr("The layer \"%1\" is hidden. Show it to draw on it.")
-        .arg(QString::fromStdString(layer.name()).toHtmlEscaped()),
-      m_canvas);
     return;
   }
 
   m_canReplaceOpacity = false;
-  const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
+  editSelection([&](auto& document) {
     document.beginStroke(m_activeLayer);
-    if (m_strokeTool == PaintTool::Fill)
-    {
-      return document.draw([&](auto& image) {
-        return image.floodFill(pixel.x(), pixel.y(), toRgba(m_color), 0, strokeOptions());
-      });
-    }
-    return drawLine(document, pixel, pixel, strokeColor(), strokeOptions());
+    return paint::PaintRect{};
   });
-  m_strokeUsedColor = !rect.empty();
+
+  switch (*m_strokeTool)
+  {
+  case PaintTool::Pencil:
+  case PaintTool::Eraser:
+    m_freehandStroke = paint::FreehandStroke{
+      strokeColor(), strokeOptions(), m_pixelPerfectButton->isChecked()};
+    continueStroke(pixel, pixel);
+    break;
+  case PaintTool::Line:
+  case PaintTool::Rectangle:
+    m_strokeUsedColor = drawShape(pixel);
+    break;
+  case PaintTool::Fill:
+    m_strokeUsedColor =
+      !m_paintSession
+         .edit(
+           m_materialName,
+           [&](auto& document) {
+             return document.draw([&](auto& image) {
+               return image.floodFill(
+                 pixel.x(), pixel.y(), toRgba(m_color), 0, strokeOptions());
+             });
+           })
+         .empty();
+    break;
+  case PaintTool::Select:
+  case PaintTool::Eyedropper:
+    break;
+  }
 }
 
-void TextureEditor::continueStroke(const QPoint& from, const QPoint& to)
+void TextureEditor::continueStroke(const QPoint&, const QPoint& to)
 {
-  if (m_strokeTool == PaintTool::Eyedropper)
+  if (!m_strokeTool)
   {
-    m_strokeUsedColor = pickColor(to) || m_strokeUsedColor;
+    return;
   }
-  else if (m_strokeTool && m_strokeTool != PaintTool::Fill)
+
+  switch (*m_strokeTool)
   {
+  case PaintTool::Pencil:
+  case PaintTool::Eraser: {
     const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
-      return drawLine(document, from, to, strokeColor(), strokeOptions());
+      return m_freehandStroke->lineTo(document, to.x(), to.y());
     });
     m_strokeUsedColor = m_strokeUsedColor || !rect.empty();
+    break;
+  }
+  case PaintTool::Line:
+  case PaintTool::Rectangle:
+    m_strokeUsedColor = drawShape(to) || m_strokeUsedColor;
+    break;
+  case PaintTool::Select:
+    if (m_movesSelection)
+    {
+      const auto distance = to - m_strokeStart;
+      editSelection([&](auto& document) {
+        return m_selection.move(
+          document, distance.x(), distance.y(), m_tilesButton->isChecked());
+      });
+      updateSelection();
+    }
+    else
+    {
+      const auto* document = paintDocument();
+      auto rect = rectBetween(m_strokeStart, shapeEnd(to));
+      if (m_tilesButton->isChecked())
+      {
+        // The drag can start on a copy, but the selection belongs to the texture itself
+        rect.x +=
+          paint::wrapPosition(m_strokeStart.x(), document->width()) - m_strokeStart.x();
+        rect.y +=
+          paint::wrapPosition(m_strokeStart.y(), document->height()) - m_strokeStart.y();
+      }
+      setSelection(paint::intersect(rect, document->bounds()));
+    }
+    break;
+  case PaintTool::Eyedropper:
+    m_strokeUsedColor = pickColor(to) || m_strokeUsedColor;
+    break;
+  case PaintTool::Fill:
+    break;
   }
 }
 
@@ -1197,20 +1484,25 @@ void TextureEditor::finishStroke()
     return;
   }
 
-  if (!tool)
+  if (!tool || (tool == PaintTool::Select && !m_movesSelection))
   {
     return;
   }
 
-  m_paintSession.edit(m_materialName, [](auto& document) {
-    document.endStroke();
+  m_freehandStroke = std::nullopt;
+  editSelection([&](auto& document) {
+    const auto isUndoStep = document.endStroke();
+    if (tool == PaintTool::Select)
+    {
+      m_selection.finishMove(isUndoStep);
+    }
     return paint::PaintRect{};
   });
 
   const auto color = opaque(m_color);
   if (
-    tool != PaintTool::Eraser && m_strokeUsedColor && m_color.alpha() > 0
-    && !kdl::ranges::contains(m_colors, color))
+    tool != PaintTool::Eraser && tool != PaintTool::Select && m_strokeUsedColor
+    && m_color.alpha() > 0 && !kdl::ranges::contains(m_colors, color))
   {
     m_colors.push_back(color);
     m_colorTable->setColors(m_colors);
@@ -1225,10 +1517,19 @@ void TextureEditor::cancelStroke()
   {
     setColor(m_colorBeforeStroke);
   }
+  else if (tool == PaintTool::Select && !m_movesSelection)
+  {
+    setSelection(m_selectionBeforeStroke);
+  }
   else if (tool)
   {
-    m_paintSession.edit(
-      m_materialName, [](auto& document) { return document.cancelStroke(); });
+    m_freehandStroke = std::nullopt;
+    editSelection([](auto& document) { return document.cancelStroke(); });
+    if (tool == PaintTool::Select)
+    {
+      m_selection.cancelMove();
+      updateSelection();
+    }
   }
 }
 

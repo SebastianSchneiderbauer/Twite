@@ -959,6 +959,148 @@ TEST_CASE("TextureEditor")
         CHECK(pixel(paintDocument, 4, 1) == Red);
       }
 
+      SECTION("shapes and selections")
+      {
+        const auto green = RgbaB{0, 255, 0, 255};
+        const auto pixelOf = [&](const int x, const int y) {
+          return session.document("wall")->layers().front().image().pixel(x, y);
+        };
+        const auto drag = [&](const std::vector<QPoint>& pixels) {
+          emit canvas.strokeStarted(pixels.front());
+          for (size_t i = 1; i < pixels.size(); ++i)
+          {
+            emit canvas.strokeContinued(pixels[i - 1], pixels[i]);
+          }
+          emit canvas.strokeFinished();
+        };
+        const auto before = pixelOf(2, 2);
+        REQUIRE(before != green);
+        editor.setColor(QColor{0, 255, 0});
+
+        SECTION("pixel-perfect strokes")
+        {
+          auto* button = editor.findChild<QToolButton*>("TextureEditor_PixelPerfect");
+          drag({{1, 0}, {2, 0}, {2, 1}});
+          CHECK(pixelOf(2, 0) != green);
+          CHECK(pixelOf(2, 1) == green);
+
+          button->click();
+          drag({{1, 0}, {2, 0}, {2, 1}});
+          CHECK(pixelOf(2, 0) == green);
+
+          auto otherEditor = TextureEditor{*document, session};
+          CHECK(otherEditor.restoreState(editor.saveState()));
+          CHECK(!otherEditor.findChild<QToolButton*>("TextureEditor_PixelPerfect")
+                   ->isChecked());
+        }
+
+        SECTION("line")
+        {
+          QTest::keyClick(&canvas, Qt::Key_N);
+          CHECK(editor.tool() == PaintTool::Line);
+          drag({{0, 0}, {5, 3}, {2, 0}});
+          CHECK(pixelOf(0, 0) == green);
+          CHECK(pixelOf(2, 0) == green);
+          CHECK(pixelOf(5, 3) != green);
+          editor.undo();
+          CHECK(pixelOf(0, 0) != green);
+          CHECK(pixel(paintDocument, 1, 1) == Red);
+        }
+
+        SECTION("rectangle")
+        {
+          QTest::keyClick(&canvas, Qt::Key_R);
+          CHECK(editor.tool() == PaintTool::Rectangle);
+          drag({{1, 1}, {7, 3}, {3, 3}});
+          CHECK(pixelOf(3, 3) == green);
+          CHECK(pixelOf(2, 2) == before);
+          CHECK(pixelOf(7, 3) != green);
+
+          QTest::keyClick(&canvas, Qt::Key_R);
+          drag({{3, 3}, {1, 1}});
+          CHECK(pixelOf(2, 2) == green);
+        }
+
+        SECTION("select")
+        {
+          drag({{0, 0}});
+          QTest::keyClick(&canvas, Qt::Key_S);
+          CHECK(editor.tool() == PaintTool::Select);
+
+          drag({{1, 1}, {-3, -3}});
+          CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+
+          SECTION("and move")
+          {
+            drag({{1, 1}, {2, 1}, {3, 1}});
+            CHECK(editor.selection() == paint::PaintRect{2, 0, 2, 2});
+            CHECK(pixelOf(2, 0) == green);
+            CHECK(pixelOf(0, 0) == RgbaB{0, 0, 0, 0});
+
+            QTest::keyClick(&canvas, Qt::Key_Right);
+            CHECK(pixelOf(3, 0) == green);
+            CHECK(pixelOf(2, 0) != green);
+            CHECK(pixelOf(2, 0) != RgbaB{0, 0, 0, 0});
+
+            editor.undo();
+            editor.undo();
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+            CHECK(pixelOf(0, 0) == green);
+            editor.redo();
+            CHECK(editor.selection() == paint::PaintRect{2, 0, 2, 2});
+          }
+
+          SECTION("and cancel a move")
+          {
+            emit canvas.strokeStarted(QPoint{0, 0});
+            emit canvas.strokeContinued(QPoint{0, 0}, QPoint{3, 1});
+            CHECK(pixelOf(3, 1) == green);
+            emit canvas.strokeCancelled();
+            CHECK(pixelOf(0, 0) == green);
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+          }
+
+          SECTION("and erase")
+          {
+            QTest::keyClick(&canvas, Qt::Key_Delete);
+            CHECK(pixelOf(0, 0) == RgbaB{0, 0, 0, 0});
+            CHECK(pixelOf(2, 0) != RgbaB{0, 0, 0, 0});
+            editor.undo();
+            CHECK(pixelOf(0, 0) == green);
+          }
+
+          SECTION("until something else happens")
+          {
+            QTest::keyClick(&canvas, Qt::Key_Escape);
+            CHECK(editor.selection().empty());
+
+            editor.selectAll();
+            CHECK(editor.selection() == session.document("wall")->bounds());
+            editor.setTool(PaintTool::Pencil);
+            CHECK(editor.selection().empty());
+          }
+
+          SECTION("and move over the edges of a repeated texture")
+          {
+            editor.findChild<QToolButton*>("TextureEditor_Tiles")->click();
+            CHECK(editor.selection().empty());
+            const auto width = session.document("wall")->width();
+            drag({{width, 0}, {width + 1, 1}});
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+            drag({{0, 0}, {-1, 0}});
+            CHECK(pixelOf(width - 1, 0) == green);
+          }
+
+          SECTION("but not move a hidden layer")
+          {
+            session.edit("wall", [](auto& doc) { return doc.setLayerVisible(0, false); });
+            drag({{0, 0}, {3, 1}});
+            CHECK(pixelOf(0, 0) == green);
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+          }
+        }
+      }
+
       SECTION("tiles and mirrored strokes")
       {
         auto* tilesButton = editor.findChild<QToolButton*>("TextureEditor_Tiles");
@@ -1065,20 +1207,31 @@ TEST_CASE("TextureEditor")
       {
         const auto buttons =
           editor.findChild<PaintToolBar*>()->findChildren<QToolButton*>();
-        REQUIRE(buttons.size() == 4);
+        REQUIRE(buttons.size() == 7);
 
         buttons[1]->click();
         CHECK(editor.tool() == PaintTool::Eraser);
 
         // This is how assistive technology presses a button
-        buttons[2]->toggle();
+        buttons[long(PaintTool::Eyedropper)]->toggle();
         CHECK(editor.tool() == PaintTool::Eyedropper);
 
         // The eyedropper returns to the eraser, and the buttons follow
         QTest::mouseClick(&canvas, Qt::LeftButton, {}, from);
         CHECK(editor.tool() == PaintTool::Eraser);
         CHECK(buttons[1]->isChecked());
-        CHECK(!buttons[2]->isChecked());
+        CHECK(!buttons[long(PaintTool::Eyedropper)]->isChecked());
+
+        // Choosing the rectangle again fills it
+        const auto* toolBar = editor.findChild<PaintToolBar*>();
+        auto* rectangleButton = buttons[long(PaintTool::Rectangle)];
+        QTest::mouseClick(rectangleButton, Qt::LeftButton);
+        CHECK(editor.tool() == PaintTool::Rectangle);
+        CHECK(!toolBar->rectangleFilled());
+        QTest::mouseClick(rectangleButton, Qt::LeftButton);
+        CHECK(toolBar->rectangleFilled());
+        QTest::mouseClick(rectangleButton, Qt::LeftButton);
+        CHECK(!toolBar->rectangleFilled());
       }
 
       SECTION("keys don't change the tool during a stroke")
@@ -1166,6 +1319,17 @@ TEST_CASE("TextureEditor")
 
       editor->canvas().setFocus();
       CHECK(!window.canRedo());
+    }
+
+    SECTION("select all acts on the pane with the focus")
+    {
+      editor->canvas().setFocus();
+      window.selectAll();
+      CHECK(!map.selection().hasNodes());
+
+      window.currentMapViewBase()->setFocus();
+      window.selectAll();
+      CHECK(map.selection().hasNodes());
     }
 
     SECTION("images are pasted into the pane if it has the focus")

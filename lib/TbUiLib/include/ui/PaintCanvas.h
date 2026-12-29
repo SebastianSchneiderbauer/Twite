@@ -23,6 +23,7 @@
 #include <QImage>
 #include <QPoint>
 #include <QPointF>
+#include <QRect>
 #include <QRectF>
 #include <QWidget>
 
@@ -88,6 +89,10 @@ private:
   Fade m_tiles;
   Fade m_mirrorX;
   Fade m_mirrorY;
+
+  // The rectangle remains while the selection fades out
+  QRect m_selectionRect;
+  Fade m_selection;
   bool m_fitted = true;
   QTimer* m_animationTimer = nullptr;
   QElapsedTimer m_animationClock;
@@ -119,6 +124,9 @@ public:
 
   /** Shows the lines at which strokes are mirrored. */
   void setMirrorLines(bool mirrorX, bool mirrorY);
+
+  /** Shows a frame around the given pixels, or none if there aren't any. */
+  void setSelection(const QRect& selection);
 
   /** The pixel at the given widget position. */
   QPoint pixelAt(const QPointF& position) const;
@@ -173,6 +181,7 @@ private:
   void paintImage(QPainter& painter, const QRect& source) const;
   void paintTiles(QPainter& painter, const QRect& pixels) const;
   void paintGrid(QPainter& painter, const QRect& pixels, double opacity) const;
+  void paintSelection(QPainter& painter) const;
   void paintMirrorLines(QPainter& painter, const QRect& pixels) const;
 };
 

@@ -1717,7 +1717,11 @@ bool MapWindow::canDeleteSelection() const
 
 void MapWindow::selectAll()
 {
-  if (canSelect())
+  if (textureEditorHasFocus())
+  {
+    m_textureEditor->selectAll();
+  }
+  else if (canSelect())
   {
     selectAllNodes(m_document->map());
   }

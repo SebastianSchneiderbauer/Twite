@@ -67,6 +67,7 @@ PaintCanvas::PaintCanvas(QWidget* parent)
   , m_animationTimer{new QTimer{this}}
 {
   setFocusPolicy(Qt::StrongFocus);
+  setMouseTracking(true);
   setMinimumSize(100, 100);
 
   m_animationTimer->setInterval(8);
@@ -181,6 +182,20 @@ void PaintCanvas::setMirrorLines(const bool mirrorX, const bool mirrorY)
   setFade(m_mirrorY, mirrorY);
 }
 
+void PaintCanvas::setSelection(const QRect& selection)
+{
+  if (!selection.isEmpty())
+  {
+    m_selectionRect = selection;
+  }
+  if (m_selection.visible == selection.isEmpty())
+  {
+    setFade(m_selection, !selection.isEmpty());
+  }
+  updateCursor();
+  update();
+}
+
 QPoint PaintCanvas::pixelAt(const QPointF& position) const
 {
   const auto imagePosition = (position - origin()) / std::exp2(m_view.logZoom);
@@ -271,6 +286,10 @@ void PaintCanvas::paintEvent(QPaintEvent* event)
   {
     paintMirrorLines(painter, pixels);
   }
+  if (m_selection.opacity > 0.0)
+  {
+    paintSelection(painter);
+  }
 }
 
 void PaintCanvas::paintImage(QPainter& painter, const QRect& source) const
@@ -326,6 +345,31 @@ void PaintCanvas::paintGrid(
   {
     const auto position = origin().y() + y * zoom;
     painter.drawLine(QPointF{target.left(), position}, QPointF{target.right(), position});
+  }
+}
+
+void PaintCanvas::paintSelection(QPainter& painter) const
+{
+  painter.setOpacity(std::clamp(m_selection.opacity, 0.0, 1.0));
+  painter.setBrush(Qt::NoBrush);
+
+  const auto copies = m_tiles.visible ? 1 : 0;
+  for (auto y = -copies; y <= copies; ++y)
+  {
+    for (auto x = -copies; x <= copies; ++x)
+    {
+      const auto offset = QPoint{x * m_image.width(), y * m_image.height()};
+      const auto frame =
+        widgetRect(QRectF{m_selectionRect.translated(offset)}).adjusted(-1, -1, 0, 0);
+      // Dark and light, so that the frame can be seen on any texture
+      painter.setPen(QPen{Qt::white, 0});
+      painter.drawRect(frame);
+      painter.setPen(QPen{Qt::black, 0, Qt::CustomDashLine});
+      auto pen = painter.pen();
+      pen.setDashPattern({4.0, 4.0});
+      painter.setPen(pen);
+      painter.drawRect(frame);
+    }
   }
 }
 
@@ -467,6 +511,10 @@ void PaintCanvas::mouseMoveEvent(QMouseEvent* event)
       m_strokePixel = pixel;
       emit strokeContinued(previousPixel, pixel);
     }
+  }
+  else
+  {
+    updateCursor();
   }
 }
 
@@ -695,7 +743,7 @@ void PaintCanvas::animate()
     m_view.center.ry(), m_velocity.center.ry(), m_targetView.center.y(), seconds);
 
   auto fading = false;
-  for (auto* fade : {&m_tiles, &m_mirrorX, &m_mirrorY})
+  for (auto* fade : {&m_tiles, &m_mirrorX, &m_mirrorY, &m_selection})
   {
     const auto target = fade->visible ? 1.0 : 0.0;
     moveOnSpring(fade->opacity, fade->velocity, target, seconds);
@@ -738,7 +786,17 @@ void PaintCanvas::updateCursor()
   }
   else
   {
-    setCursor(Qt::CrossCursor);
+    auto pixel = pixelAt(mapFromGlobal(QCursor::pos()));
+    if (m_tiles.visible && !m_image.isNull())
+    {
+      pixel = {
+        m_selectionRect.x()
+          + paint::wrapPosition(pixel.x() - m_selectionRect.x(), m_image.width()),
+        m_selectionRect.y()
+          + paint::wrapPosition(pixel.y() - m_selectionRect.y(), m_image.height())};
+    }
+    const auto movesSelection = m_selection.visible && m_selectionRect.contains(pixel);
+    setCursor(movesSelection ? Qt::SizeAllCursor : Qt::CrossCursor);
   }
 }
 
