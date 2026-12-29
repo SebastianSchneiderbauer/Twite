@@ -93,6 +93,11 @@ RenderView::RenderView(AppController& appController, QWidget* parent)
   m_notifierConnection +=
     m_appController.glManager().resourceManager().resourcesWereProcessedNotifier.connect(
       [this](const auto&) { update(); });
+
+  // Changed pixels only need a redraw, so nothing that caches geometry listens to this
+  m_notifierConnection +=
+    m_appController.glManager().resourceManager().resourcePixelsDidChangeNotifier.connect(
+      [this](const auto&) { update(); });
 }
 
 RenderView::~RenderView() = default;
