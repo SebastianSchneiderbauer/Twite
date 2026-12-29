@@ -43,6 +43,7 @@ target_sources(TbPaintLib
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintDocument.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintImage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintPalette.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintRect.cpp
 
   PUBLIC FILE_SET headers TYPE HEADERS
@@ -50,6 +51,7 @@ target_sources(TbPaintLib
     FILES
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintDocument.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintImage.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintPalette.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintRect.h
 )
 
