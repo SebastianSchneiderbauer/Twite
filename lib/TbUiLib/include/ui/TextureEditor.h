@@ -29,6 +29,7 @@
 #include "paint/PaintRect.h"
 #include "paint/PaintSelection.h"
 #include "ui/NewTextureForm.h"
+#include "ui/PaintCanvas.h"
 #include "ui/PaintToolBar.h"
 
 #include <filesystem>
@@ -42,6 +43,12 @@ class QPoint;
 class QStackedLayout;
 class QToolButton;
 
+namespace tb::mdl
+{
+class BrushFaceHandle;
+struct SelectionChange;
+} // namespace tb::mdl
+
 namespace tb::paint
 {
 class PaintDocument;
@@ -54,24 +61,49 @@ class ColorTable;
 class MapDocument;
 class ElidedLabel;
 class ImportPreview;
-class PaintCanvas;
 class PaintLayerPanel;
 class PaintSession;
+class PaintToolOptions;
 class SlidePanel;
+class TextureTabBar;
 struct NamedImage;
 
 /**
- * The pane in which the current material's texture is edited.
+ * The pane in which textures are edited, one per tab.
  *
- * Reading a texture takes time, so the pane only follows the current material while it's
- * visible.
+ * The pane opens the textures of the selected faces and the current material. Their tabs
+ * are temporary, that is, the next selection replaces them unless they were edited or the
+ * user keeps them. While the pane is locked, this happens in the background and the same
+ * texture stays visible.
+ *
+ * Reading a texture takes time, so the pane only does this while it's visible, and only
+ * reads the texture that it shows.
  */
 class TextureEditor : public QWidget
 {
   Q_OBJECT
 private:
+  struct Tab
+  {
+    // Empty for a tab in which a texture can be created
+    std::string materialName;
+
+    // Whether the tab stays open when something else is selected
+    bool keep = false;
+
+    // What to return to when the tab is shown again
+    std::optional<size_t> activeLayer = std::nullopt;
+    std::optional<PaintCanvas::ViewState> view = std::nullopt;
+  };
+
   MapDocument& m_document;
   PaintSession& m_paintSession;
+
+  std::vector<Tab> m_tabs;
+  std::optional<size_t> m_currentTab;
+
+  // New textures go into the same folder as this one
+  std::string m_lastMaterialName;
 
   // Empty if no texture is shown
   std::string m_materialName;
@@ -111,11 +143,13 @@ private:
   // The eyedropper gives way to this tool after picking a colour
   PaintTool m_previousTool = PaintTool::Pencil;
 
+  TextureTabBar* m_tabBar = nullptr;
   QWidget* m_header = nullptr;
   ElidedLabel* m_nameLabel = nullptr;
   QToolButton* m_forkButton = nullptr;
   QToolButton* m_layersButton = nullptr;
   PaintToolBar* m_toolBar = nullptr;
+  PaintToolOptions* m_toolOptions = nullptr;
   ColorButton* m_colorButton = nullptr;
   QToolButton* m_zoomButton = nullptr;
   NewTextureForm* m_newTextureForm = nullptr;
@@ -142,7 +176,19 @@ public:
   TextureEditor(
     MapDocument& document, PaintSession& paintSession, QWidget* parent = nullptr);
 
+  /** The material whose texture is shown, or an empty string. */
   const std::string& materialName() const;
+
+  /** The names of the materials in all tabs, an empty one for a new tab. */
+  std::vector<std::string> openMaterials() const;
+
+  /** Shows the texture of the given material in a tab that stays open. */
+  void openMaterial(const std::string& materialName);
+
+  /** Whether the shown texture stays when something else is selected. */
+  bool locked() const;
+  void setLocked(bool locked);
+
   PaintCanvas& canvas();
 
   const QColor& color() const;
@@ -207,7 +253,26 @@ private:
 
   const paint::PaintDocument* paintDocument() const;
 
-  void updateMaterial();
+  /** Opens the textures of the selected faces, or the current material. */
+  void followMap();
+  void followSelection(const mdl::SelectionChange& change);
+  void followCurrentMaterial();
+  std::vector<std::string> selectedMaterials() const;
+  bool canShow(const std::string& materialName) const;
+  void showMaterials(const std::vector<std::string>& names);
+
+  std::optional<size_t> findTab(const std::string& materialName) const;
+  bool isTemporary(const Tab& tab) const;
+  void removeTabs(const std::function<bool(size_t)>& shouldRemove);
+  void setCurrentTab(std::optional<size_t> index);
+  void closeTab(size_t index);
+  void openNewTab();
+  void updateTabs();
+  void updateTabsAfterReload();
+
+  /** Shows the texture of the current tab. */
+  void showCurrentTab();
+  void updateSaveError();
   void closeMaterial();
   /** Shows the canvas, the preview of an import, or a message. */
   void updateContent();
@@ -232,6 +297,9 @@ private:
   void updateForm();
   void updateFormFaces();
   void updateFormMessage();
+
+  /** The selected face if it's the only one and it has the texture that is shown. */
+  std::optional<mdl::BrushFaceHandle> faceToFork() const;
   void createTexture();
   void closeForm();
 
@@ -248,9 +316,15 @@ private:
   void updateSelection();
   paint::PaintRect editSelection(
     const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
+  void updateBrushPreview();
+  void changeSelection(
+    const std::function<paint::PaintRect(paint::PaintDocument&)>& change);
   void moveSelection(int x, int y);
   void eraseSelection();
   bool handleSelectionKey(QKeyEvent* event);
+
+  void startReshape();
+  void continueReshape(const paint::SelectionShape& shape);
 
   void startStroke(const QPoint& pixel);
   void continueStroke(const QPoint& from, const QPoint& to);

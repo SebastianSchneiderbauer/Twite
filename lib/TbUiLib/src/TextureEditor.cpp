@@ -44,10 +44,13 @@
 #include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
+#include "mdl/BrushNode.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Assets.h"
+#include "mdl/Map_FaceTexture.h"
 #include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/MaterialManager.h"
+#include "mdl/SelectionChange.h"
 #include "paint/PaintDocument.h"
 #include "paint/PaintPalette.h"
 #include "ui/ColorButton.h"
@@ -62,16 +65,22 @@
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
 #include "ui/PaintToggleButton.h"
+#include "ui/PaintToolOptions.h"
 #include "ui/ReadImage.h"
 #include "ui/SlidePanel.h"
+#include "ui/TextureTabBar.h"
 #include "ui/ViewConstants.h"
 
 #include "kd/ranges/contains.h"
 #include "kd/result.h"
+#include "kd/string_compare.h"
 
 #include <algorithm>
 #include <filesystem>
+#include <ranges>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace tb::ui
@@ -82,6 +91,9 @@ namespace
 constexpr auto MaxPaletteSize = size_t(256);
 constexpr auto PaletteCellSize = 14;
 constexpr auto PaletteHeight = 4 * PaletteCellSize;
+
+// Selecting the whole map shouldn't open hundreds of tabs
+constexpr auto MaxSelectedMaterials = size_t(12);
 
 RgbaB toRgba(const QColor& color)
 {
@@ -183,6 +195,19 @@ paint::PaintRect rectBetween(const QPoint& start, const QPoint& end)
     std::abs(end.y() - start.y()) + 1};
 }
 
+/** Returns false if the name isn't in the list. */
+bool moveToEnd(std::vector<std::string>& names, const std::string& name)
+{
+  const auto it = std::ranges::find_if(
+    names, [&](const auto& other) { return kdl::ci::str_is_equal(name, other); });
+  if (it != names.end())
+  {
+    std::rotate(it, std::next(it), names.end());
+    return true;
+  }
+  return false;
+}
+
 } // namespace
 
 TextureEditor::TextureEditor(
@@ -193,12 +218,44 @@ TextureEditor::TextureEditor(
 {
   createGui();
   connectObservers();
-  updateMaterial();
+  showCurrentTab();
 }
 
 const std::string& TextureEditor::materialName() const
 {
   return m_materialName;
+}
+
+std::vector<std::string> TextureEditor::openMaterials() const
+{
+  auto result = std::vector<std::string>{};
+  for (const auto& tab : m_tabs)
+  {
+    result.push_back(tab.materialName);
+  }
+  return result;
+}
+
+void TextureEditor::openMaterial(const std::string& materialName)
+{
+  auto index = findTab(materialName);
+  if (!index)
+  {
+    m_tabs.push_back({materialName});
+    index = m_tabs.size() - 1;
+  }
+  m_tabs[*index].keep = true;
+  setCurrentTab(index);
+}
+
+bool TextureEditor::locked() const
+{
+  return m_tabBar->locked();
+}
+
+void TextureEditor::setLocked(const bool locked)
+{
+  m_tabBar->setLocked(locked);
 }
 
 PaintCanvas& TextureEditor::canvas()
@@ -232,6 +289,8 @@ void TextureEditor::setTool(const PaintTool tool)
   {
     m_previousTool = tool;
   }
+  m_toolOptions->setTool(tool);
+  updateBrushPreview();
 }
 
 bool TextureEditor::canUndo() const
@@ -337,8 +396,9 @@ void TextureEditor::startImport(NamedImage image)
   m_canvas->finishStroke();
 
   auto palette = std::vector<RgbaB>{};
-  if (!m_materialName.empty())
+  if (!m_lastMaterialName.empty())
   {
+    // These are still the colours of the last texture if an empty tab is shown
     for (const auto& color : m_colors)
     {
       palette.push_back(toRgba(color));
@@ -349,7 +409,7 @@ void TextureEditor::startImport(NamedImage image)
     suggestNewName(image.name),
     {image.image.width(), image.image.height()},
     std::move(palette),
-    m_materialName);
+    m_lastMaterialName);
   m_importPreview->setImage(std::move(image.image), *m_newTextureForm->importOptions());
   updateForm();
 }
@@ -385,7 +445,12 @@ QByteArray TextureEditor::saveState() const
   auto result = QByteArray{};
   auto stream = QDataStream{&result, QIODevice::WriteOnly};
   stream << isVisible() << m_layersButton->isChecked() << m_tilesButton->isChecked()
-         << m_pixelPerfectButton->isChecked();
+         << m_pixelPerfectButton->isChecked() << locked();
+  for (const auto tool : {PaintTool::Pencil, PaintTool::Eraser})
+  {
+    const auto brush = m_toolOptions->brush(tool);
+    stream << qint32(brush.size) << qint32(brush.opacity);
+  }
   return result;
 }
 
@@ -409,6 +474,21 @@ bool TextureEditor::restoreState(const QByteArray& state)
     auto pixelPerfect = true;
     stream >> pixelPerfect;
     m_pixelPerfectButton->setChecked(pixelPerfect || stream.status() != QDataStream::Ok);
+
+    auto locked = false;
+    stream >> locked;
+    setLocked(locked && stream.status() == QDataStream::Ok);
+    for (const auto tool : {PaintTool::Pencil, PaintTool::Eraser})
+    {
+      auto size = qint32(0);
+      auto opacity = qint32(0);
+      stream >> size >> opacity;
+      if (stream.status() == QDataStream::Ok)
+      {
+        m_toolOptions->setBrush(tool, {size, opacity});
+      }
+    }
+    updateBrushPreview();
     return true;
   }
 
@@ -418,7 +498,11 @@ bool TextureEditor::restoreState(const QByteArray& state)
 void TextureEditor::showEvent(QShowEvent* event)
 {
   QWidget::showEvent(event);
-  updateMaterial();
+  if (!m_currentTab || !locked())
+  {
+    followMap();
+  }
+  showCurrentTab();
 }
 
 void TextureEditor::keyPressEvent(QKeyEvent* event)
@@ -471,6 +555,14 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
       return;
     case Qt::Key_P:
       m_pixelPerfectButton->toggle();
+      return;
+    case Qt::Key_Comma:
+    case Qt::Key_BracketLeft:
+      m_toolOptions->changeSize(-1);
+      return;
+    case Qt::Key_Period:
+    case Qt::Key_BracketRight:
+      m_toolOptions->changeSize(1);
       return;
     case Qt::Key_L:
       m_layersButton->toggle();
@@ -531,13 +623,17 @@ void TextureEditor::createGui()
   setAcceptDrops(true);
   m_dropHint = new DropHint{this};
 
+  m_tabBar = new TextureTabBar{};
+  m_tabBar->setObjectName("TextureEditor_Tabs");
+
   m_nameLabel = new ElidedLabel{Qt::ElideRight};
   m_nameLabel->setObjectName("TextureEditor_Name");
 
   m_forkButton = new QToolButton{};
   m_forkButton->setObjectName("TextureEditor_Fork");
   m_forkButton->setText(tr("Fork"));
-  m_forkButton->setToolTip(tr("Copy this texture under a new name"));
+  m_forkButton->setToolTip(
+    tr("Copy this texture, or only its part on the selected face, under a new name"));
   m_forkButton->setAutoRaise(true);
   m_forkButton->setFocusPolicy(Qt::NoFocus);
 
@@ -555,6 +651,7 @@ void TextureEditor::createGui()
   m_newTexturePanel = new SlidePanel{m_newTextureForm};
 
   m_toolBar = new PaintToolBar{};
+  m_toolOptions = new PaintToolOptions{};
 
   m_colorButton = new ColorButton{};
   m_colorButton->setToolTip(tr("Color"));
@@ -659,6 +756,7 @@ void TextureEditor::createGui()
   auto* footerLayout = new QVBoxLayout{};
   footerLayout->setContentsMargins(0, 0, 0, 0);
   footerLayout->setSpacing(0);
+  footerLayout->addWidget(m_toolOptions);
   footerLayout->addLayout(toolLayout);
   footerLayout->addWidget(palettePanel);
 
@@ -688,6 +786,7 @@ void TextureEditor::createGui()
   auto* layout = new QVBoxLayout{};
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
+  layout->addWidget(m_tabBar);
   layout->addWidget(m_header);
   layout->addWidget(m_newTexturePanel);
   layout->addWidget(m_layerSlidePanel);
@@ -698,8 +797,47 @@ void TextureEditor::createGui()
   connect(m_colorButton, &ColorButton::colorChanged, this, [&](const auto& color) {
     m_color = color;
     updatePaletteSelection();
+    updateBrushPreview();
   });
   m_colorButton->setColor(m_color);
+
+  connect(m_tabBar, &TextureTabBar::tabClicked, this, &TextureEditor::setCurrentTab);
+  connect(m_tabBar, &TextureTabBar::tabKept, this, [&](const auto index) {
+    m_tabs[index].keep = true;
+    updateTabs();
+  });
+  connect(m_tabBar, &TextureTabBar::tabCloseRequested, this, &TextureEditor::closeTab);
+  connect(m_tabBar, &TextureTabBar::newTabClicked, this, &TextureEditor::openNewTab);
+  connect(m_tabBar, &TextureTabBar::lockToggled, this, [&](const auto isLocked) {
+    if (!isLocked)
+    {
+      followMap();
+    }
+    else if (m_currentTab)
+    {
+      m_tabs[*m_currentTab].keep = true;
+      updateTabs();
+    }
+  });
+
+  connect(
+    m_toolOptions,
+    &PaintToolOptions::brushChanged,
+    this,
+    &TextureEditor::updateBrushPreview);
+  connect(m_toolOptions, &PaintToolOptions::turnClicked, this, [&](const auto clockwise) {
+    changeSelection([&](auto& document) {
+      return m_selection.turn(document, clockwise, m_tilesButton->isChecked());
+    });
+  });
+  connect(
+    m_toolOptions, &PaintToolOptions::flipClicked, this, [&](const auto horizontally) {
+      changeSelection([&](auto& document) {
+        return m_selection.flip(document, horizontally, m_tilesButton->isChecked());
+      });
+    });
+  connect(
+    m_toolOptions, &PaintToolOptions::finished, this, [&]() { m_canvas->setFocus(); });
 
   connect(m_colorTable, &ColorTable::colorTableSelected, this, [&](const auto& color) {
     setColor(color);
@@ -802,26 +940,36 @@ void TextureEditor::createGui()
 
   connect(m_zoomButton, &QToolButton::clicked, m_canvas, &PaintCanvas::zoomToFit);
   connect(m_canvas, &PaintCanvas::zoomChanged, this, &TextureEditor::updateZoom);
+  connect(m_canvas, &PaintCanvas::reshapeStarted, this, &TextureEditor::startReshape);
+  connect(m_canvas, &PaintCanvas::reshaped, this, &TextureEditor::continueReshape);
   connect(m_canvas, &PaintCanvas::strokeStarted, this, &TextureEditor::startStroke);
   connect(m_canvas, &PaintCanvas::strokeContinued, this, &TextureEditor::continueStroke);
   connect(m_canvas, &PaintCanvas::strokeFinished, this, &TextureEditor::finishStroke);
   connect(m_canvas, &PaintCanvas::strokeCancelled, this, &TextureEditor::cancelStroke);
   updateZoom();
+  updateBrushPreview();
 }
 
 void TextureEditor::connectObservers()
 {
+  m_notifierConnection += m_document.currentMaterialNameDidChangeNotifier.connect(
+    [&]() { followCurrentMaterial(); });
+  m_notifierConnection += m_document.documentWasLoadedNotifier.connect([&]() {
+    removeTabs([](const auto) { return true; });
+    followMap();
+  });
   m_notifierConnection +=
-    m_document.currentMaterialNameDidChangeNotifier.connect([&]() { updateMaterial(); });
+    m_document.assetsDidChangeNotifier.connect([&]() { updateTabsAfterReload(); });
   m_notifierConnection +=
-    m_document.documentWasLoadedNotifier.connect([&]() { updateMaterial(); });
-  m_notifierConnection +=
-    m_document.assetsDidChangeNotifier.connect([&]() { updateMaterial(); });
-  m_notifierConnection += m_document.selectionDidChangeNotifier.connect(
-    [&](const auto&) { updateFormFaces(); });
+    m_document.selectionDidChangeNotifier.connect([&](const auto& change) {
+      followSelection(change);
+      updateFormFaces();
+      updateFormMessage();
+    });
 
   m_notifierConnection += m_paintSession.paintDocumentDidChangeNotifier.connect(
     [&](const auto& changedDocument, const auto& rect) {
+      updateTabs();
       if (&changedDocument == paintDocument())
       {
         if (!m_isEditingSelection)
@@ -851,56 +999,318 @@ const paint::PaintDocument* TextureEditor::paintDocument() const
   return m_materialName.empty() ? nullptr : m_paintSession.document(m_materialName);
 }
 
-void TextureEditor::updateMaterial()
+void TextureEditor::followMap()
+{
+  followCurrentMaterial();
+  followSelection({});
+}
+
+/** Finds the materials in the order in which their last faces were selected. */
+std::vector<std::string> TextureEditor::selectedMaterials() const
+{
+  const auto faces = m_document.map().selection().allBrushFaces();
+
+  auto result = std::vector<std::string>{};
+  auto seen = std::unordered_set<std::string_view>{};
+  for (const auto& handle : faces | std::views::reverse)
+  {
+    const auto& name = handle.face().materialName();
+    if (
+      seen.insert(name).second && canShow(name)
+      && std::ranges::none_of(
+        result, [&](const auto& other) { return kdl::ci::str_is_equal(name, other); }))
+    {
+      result.push_back(name);
+      if (result.size() == MaxSelectedMaterials)
+      {
+        break;
+      }
+    }
+  }
+  std::ranges::reverse(result);
+  return result;
+}
+
+bool TextureEditor::canShow(const std::string& materialName) const
+{
+  return materialName != mdl::BrushFace::NoMaterialName && materialExists(materialName);
+}
+
+void TextureEditor::followSelection(const mdl::SelectionChange& change)
+{
+  if (isVisible())
+  {
+    auto materialNames = selectedMaterials();
+
+    // The selection isn't in the order in which it was made
+    if (!change.selectedBrushFaces.empty())
+    {
+      moveToEnd(materialNames, change.selectedBrushFaces.back().face().materialName());
+    }
+    else if (!change.selectedNodes.empty())
+    {
+      if (
+        const auto* brushNode =
+          dynamic_cast<const mdl::BrushNode*>(change.selectedNodes.back()))
+      {
+        moveToEnd(materialNames, brushNode->brush().faces().back().materialName());
+      }
+    }
+    showMaterials(materialNames);
+  }
+}
+
+void TextureEditor::followCurrentMaterial()
+{
+  if (isVisible())
+  {
+    // Selecting faces also changes the current material, and that must not close the tabs
+    // of the other selected faces
+    const auto& name = m_document.map().currentMaterialName();
+    auto materialNames = selectedMaterials();
+    if (moveToEnd(materialNames, name))
+    {
+      showMaterials(materialNames);
+    }
+    else if (canShow(name))
+    {
+      showMaterials({name});
+    }
+  }
+}
+
+void TextureEditor::showMaterials(const std::vector<std::string>& names)
+{
+  if (names.empty())
+  {
+    return;
+  }
+
+  const auto stays = [&](const auto& name) {
+    return std::ranges::any_of(
+      names, [&](const auto& other) { return kdl::ci::str_is_equal(name, other); });
+  };
+
+  for (const auto& name : names)
+  {
+    if (!findTab(name))
+    {
+      m_tabs.push_back({name});
+    }
+  }
+
+  if (!m_currentTab || !locked())
+  {
+    setCurrentTab(findTab(names.back()));
+  }
+  removeTabs([&](const auto index) {
+    return index != m_currentTab && isTemporary(m_tabs[index])
+           && !stays(m_tabs[index].materialName);
+  });
+}
+
+std::optional<size_t> TextureEditor::findTab(const std::string& materialName) const
+{
+  const auto it = std::ranges::find_if(m_tabs, [&](const auto& tab) {
+    return kdl::ci::str_is_equal(tab.materialName, materialName);
+  });
+  return it != m_tabs.end() ? std::optional{size_t(it - m_tabs.begin())} : std::nullopt;
+}
+
+bool TextureEditor::isTemporary(const Tab& tab) const
+{
+  const auto* document = m_paintSession.document(tab.materialName);
+  return !tab.keep
+         && !(
+           document
+           && (document->isModified() || document->canUndo() || document->canRedo()));
+}
+
+/** If the current tab is removed, the one that takes its place is shown. */
+void TextureEditor::removeTabs(const std::function<bool(size_t)>& shouldRemove)
+{
+  auto tabs = std::vector<Tab>{};
+  auto currentTab = std::optional<size_t>{};
+  auto currentRemoved = false;
+  for (size_t i = 0; i < m_tabs.size(); ++i)
+  {
+    if (i == m_currentTab)
+    {
+      currentTab = tabs.size();
+      currentRemoved = shouldRemove(i);
+    }
+    if (!shouldRemove(i))
+    {
+      tabs.push_back(std::move(m_tabs[i]));
+    }
+  }
+
+  if (currentRemoved)
+  {
+    closeMaterial();
+    currentTab =
+      tabs.empty() ? std::nullopt : std::optional{std::min(*currentTab, tabs.size() - 1)};
+  }
+  m_tabs = std::move(tabs);
+  m_currentTab = currentTab;
+  if (currentRemoved)
+  {
+    showCurrentTab();
+  }
+  updateTabs();
+}
+
+void TextureEditor::setCurrentTab(const std::optional<size_t> index)
+{
+  if (index != m_currentTab)
+  {
+    const auto oldTab = m_currentTab;
+    if (oldTab && !m_materialName.empty())
+    {
+      m_canvas->finishStroke();
+      m_tabs[*oldTab].activeLayer = m_activeLayer;
+      m_tabs[*oldTab].view = m_canvas->viewState();
+    }
+    closeMaterial();
+    m_currentTab = index;
+    showCurrentTab();
+
+    if (oldTab && m_tabs[*oldTab].materialName.empty())
+    {
+      removeTabs([&](const auto i) { return i == *oldTab; });
+    }
+  }
+  updateTabs();
+}
+
+void TextureEditor::closeTab(const size_t index)
+{
+  const auto name = m_tabs[index].materialName;
+  const auto isCurrent = index == m_currentTab;
+  if (isCurrent)
+  {
+    m_canvas->finishStroke();
+  }
+  if (m_paintSession.isModified(name))
+  {
+    m_document.logger().info()
+      << "The unsaved changes to texture " << name
+      << " are kept until the map is closed. Select the texture to see them again.";
+  }
+  removeTabs([&](const auto i) { return i == index; });
+}
+
+void TextureEditor::openNewTab()
+{
+  if (m_newTexturePanel->isOpen())
+  {
+    closeForm();
+  }
+  auto index = findTab("");
+  if (!index)
+  {
+    m_tabs.push_back({});
+    index = m_tabs.size() - 1;
+  }
+  setCurrentTab(index);
+}
+
+void TextureEditor::updateTabs()
+{
+  auto tabs = std::vector<TextureTab>{};
+  for (const auto& tab : m_tabs)
+  {
+    tabs.push_back(
+      {tab.materialName,
+       m_paintSession.isModified(tab.materialName),
+       !tab.materialName.empty() && isTemporary(tab)});
+  }
+  m_tabBar->setTabs(std::move(tabs), m_currentTab);
+}
+
+void TextureEditor::updateTabsAfterReload()
 {
   if (!isVisible())
   {
     return;
   }
 
-  const auto& map = m_document.map();
-  const auto& materialName = map.currentMaterialName();
-  const auto materialExists =
-    materialName != mdl::BrushFace::NoMaterialName
-    && map.assetManager().materialManager().material(materialName) != nullptr;
+  removeTabs([&](const auto index) {
+    const auto& name = m_tabs[index].materialName;
+    return !name.empty() && !materialExists(name) && !m_paintSession.isModified(name);
+  });
+  if (!m_currentTab)
+  {
+    followMap();
+  }
+  showCurrentTab();
+}
 
-  m_saveError = !materialExists ? QString{}
-                                : m_paintSession.checkSavable(materialName)
-                                    | kdl::transform([]() { return QString{}; })
-                                    | kdl::transform_error([](const auto& e) {
-                                        return QString::fromStdString(e.msg);
-                                      })
-                                    | kdl::value();
+void TextureEditor::showCurrentTab()
+{
+  if (!isVisible())
+  {
+    return;
+  }
 
-  if (materialExists && materialName == m_materialName)
+  const auto materialName =
+    m_currentTab ? m_tabs[*m_currentTab].materialName : std::string{};
+  updateSaveError();
+  if (!materialName.empty() && materialName == m_materialName)
   {
     updateName();
     return;
   }
 
   closeMaterial();
-  if (!materialExists)
+  if (!m_currentTab)
   {
     showMessage(tr("Select a face in the map or a texture in the browser to edit it."));
     return;
   }
+  if (materialName.empty())
+  {
+    showMessage(tr("Create a blank texture, or make one from an image."));
+    return;
+  }
 
   m_paintSession.open(materialName) | kdl::transform([&](const auto* document) {
+    const auto& tab = m_tabs[*m_currentTab];
     m_materialName = materialName;
+    m_lastMaterialName = materialName;
     m_canvas->setDocument(document);
-    m_activeLayer = initialLayer(*document);
+    m_activeLayer = tab.activeLayer && *tab.activeLayer < document->layers().size()
+                      ? *tab.activeLayer
+                      : initialLayer(*document);
     m_activeImage = nullptr;
     m_canReplaceOpacity = false;
     updateName();
     updateLayers();
     updateContent();
     updatePalette();
+    if (tab.view)
+    {
+      m_canvas->setViewState(*tab.view);
+    }
     emit undoStateChanged();
   }) | kdl::transform_error([&](const auto& e) {
     showMessage(
       tr("\"%1\" cannot be edited.\n%2")
         .arg(QString::fromStdString(materialName), QString::fromStdString(e.msg)));
   });
+}
+
+void TextureEditor::updateSaveError()
+{
+  const auto materialName =
+    m_currentTab ? m_tabs[*m_currentTab].materialName : std::string{};
+  m_saveError = !materialExists(materialName)
+                  ? QString{}
+                  : m_paintSession.checkSavable(materialName) | kdl::transform([]() {
+                      return QString{};
+                    }) | kdl::transform_error([](const auto& e) {
+                      return QString::fromStdString(e.msg);
+                    }) | kdl::value();
 }
 
 void TextureEditor::closeMaterial()
@@ -914,8 +1324,8 @@ void TextureEditor::closeMaterial()
     m_canvas->setDocument(nullptr);
     setSelection({});
     m_layerPanel->setDocument(nullptr, 0);
-    m_paintSession.close(m_materialName);
-    m_materialName.clear();
+    const auto materialName = std::exchange(m_materialName, std::string{});
+    m_paintSession.close(materialName);
     emit undoStateChanged();
   }
 }
@@ -1056,8 +1466,8 @@ bool TextureEditor::materialExists(const std::string& materialName) const
 std::string TextureEditor::suggestNewName(const std::string& name) const
 {
   // Textures that belong together are usually in the same folder
-  const auto folderLength = m_materialName.rfind('/') + 1;
-  const auto fullName = m_materialName.substr(0, folderLength) + name;
+  const auto folderLength = m_lastMaterialName.rfind('/') + 1;
+  const auto fullName = m_lastMaterialName.substr(0, folderLength) + name;
   return materialExists(fullName)
            ? suggestCopyName(
                fullName, [&](const auto& copyName) { return materialExists(copyName); })
@@ -1078,6 +1488,14 @@ void TextureEditor::updateFormFaces()
     auto& map = m_document.map();
     if (m_newTextureForm->mode() == NewTextureForm::Mode::Copy)
     {
+      const auto* document = paintDocument();
+      const auto face = faceToFork();
+      const auto faceSize =
+        face ? mdl::faceTextureArea(face->face()) | kdl::transform([](const auto& area) {
+                 return std::optional{TextureSize{area.width, area.height}};
+               }) | kdl::value_or(std::optional<TextureSize>{})
+             : std::nullopt;
+      m_newTextureForm->setCopySizes({document->width(), document->height()}, faceSize);
       m_newTextureForm->setFaceCounts(
         mdl::selectedFacesWithMaterial(map, m_materialName).size(),
         mdl::facesWithMaterial(map, m_materialName).size());
@@ -1105,7 +1523,9 @@ void TextureEditor::updateFormMessage()
           {
             m_newTextureForm->setHint(
               isCopy && m_paintSession.isModified(m_materialName)
-                ? tr("Your unsaved strokes move to the copy.")
+                ? (m_newTextureForm->copiesFace()
+                     ? tr("The copy contains your unsaved strokes.")
+                     : tr("Your unsaved strokes move to the copy."))
               : m_newTextureForm->cropsImage()
                 ? tr("Drag the image to choose the part that is used.")
                 : QString{});
@@ -1117,21 +1537,45 @@ void TextureEditor::updateFormMessage()
   }
 }
 
+std::optional<mdl::BrushFaceHandle> TextureEditor::faceToFork() const
+{
+  const auto& faces = m_document.map().selection().brushFaces;
+  return faces.size() == 1
+             && kdl::ci::str_is_equal(faces.front().face().materialName(), m_materialName)
+           ? std::optional{faces.front()}
+           : std::nullopt;
+}
+
 void TextureEditor::createTexture()
 {
   m_canvas->finishStroke();
 
+  auto& map = m_document.map();
   const auto isCopy = m_newTextureForm->mode() == NewTextureForm::Mode::Copy;
+  const auto isImport = isImporting();
   const auto oldName = m_materialName;
   const auto newName = m_newTextureForm->name();
   const auto size = m_newTextureForm->textureSize();
   const auto faces = m_newTextureForm->faces();
 
-  (isCopy          ? m_paintSession.fork(oldName, newName)
-   : isImporting() ? m_paintSession.create(newName, m_importPreview->result())
-                   : m_paintSession.create(newName, size->width, size->height))
+  const auto face =
+    isCopy && m_newTextureForm->copiesFace() ? faceToFork() : std::nullopt;
+  auto faceArea = std::optional<mdl::FaceTextureArea>{};
+  const auto createCopyOfFace = [&]() {
+    return mdl::faceTextureArea(face->face()) | kdl::and_then([&](const auto& area) {
+             faceArea = area;
+             return m_paintSession.create(
+               newName,
+               paint::cropRepeated(
+                 *paintDocument(), {area.x, area.y, area.width, area.height}));
+           });
+  };
+
+  (face       ? createCopyOfFace()
+   : isCopy   ? m_paintSession.fork(oldName, newName)
+   : isImport ? m_paintSession.create(newName, m_importPreview->result())
+              : m_paintSession.create(newName, size->width, size->height))
     | kdl::transform([&]() {
-        auto& map = m_document.map();
         const auto facesToChange =
           faces == TextureFaces::None  ? std::vector<mdl::BrushFaceHandle>{}
           : faces == TextureFaces::All ? mdl::facesWithMaterial(map, oldName)
@@ -1140,10 +1584,14 @@ void TextureEditor::createTexture()
 
         enableMaterialCollection(map, newName);
 
-        const auto description = isCopy ? "Forked texture " + oldName + " to " + newName
-                                 : isImporting() ? "Imported texture " + newName
-                                                 : "Created texture " + newName;
-        if (mdl::replaceMaterial(map, facesToChange, newName))
+        const auto description =
+          face     ? "Forked the part of texture " + oldName + " on a face to " + newName
+          : isCopy ? "Forked texture " + oldName + " to " + newName
+          : isImport ? "Imported texture " + newName
+                     : "Created texture " + newName;
+        if (
+          face ? mdl::setFaceTexture(map, *face, newName, *faceArea)
+               : mdl::replaceMaterial(map, facesToChange, newName))
         {
           m_document.logger().info() << description;
         }
@@ -1155,6 +1603,7 @@ void TextureEditor::createTexture()
 
         m_newTexturePanel->setOpen(false);
         map.setCurrentMaterialName(newName);
+        openMaterial(newName);
         updateContent();
         m_canvas->setFocus();
       })
@@ -1236,17 +1685,16 @@ bool TextureEditor::drawShape(const QPoint& pixel)
 {
   const auto end = shapeEnd(pixel);
   const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
+    if (m_strokeTool == PaintTool::Line)
+    {
+      const auto restored = document.redraw([](auto&) { return paint::PaintRect{}; });
+      auto line = paint::FreehandStroke{
+        strokeColor(), strokeOptions(), false, m_toolOptions->brush(PaintTool::Line)};
+      const auto start = line.lineTo(document, m_strokeStart.x(), m_strokeStart.y());
+      const auto rest = line.lineTo(document, end.x(), end.y());
+      return merge(restored, merge(start, rest));
+    }
     return document.redraw([&](auto& image) {
-      if (m_strokeTool == PaintTool::Line)
-      {
-        return image.drawLine(
-          m_strokeStart.x(),
-          m_strokeStart.y(),
-          end.x(),
-          end.y(),
-          strokeColor(),
-          strokeOptions());
-      }
       const auto shape = rectBetween(m_strokeStart, end);
       return m_toolBar->rectangleFilled()
                ? image.fillRect(shape, strokeColor(), strokeOptions())
@@ -1264,8 +1712,24 @@ void TextureEditor::setSelection(const paint::PaintRect& selection)
 
 void TextureEditor::updateSelection()
 {
-  const auto rect = m_selection.rect();
-  m_canvas->setSelection({rect.x, rect.y, rect.width, rect.height});
+  m_canvas->setSelection(m_selection.shape());
+  m_toolOptions->setHasSelection(!m_selection.shape().empty());
+}
+
+void TextureEditor::updateBrushPreview()
+{
+  const auto tool = m_toolBar->tool();
+  if (tool == PaintTool::Pencil || tool == PaintTool::Line || tool == PaintTool::Eraser)
+  {
+    const auto brush = m_toolOptions->brush(tool);
+    auto color = tool == PaintTool::Eraser ? QColor{Qt::transparent} : m_color;
+    color.setAlpha(color.alpha() * brush.opacity / 100);
+    m_canvas->setBrushPreview(BrushPreview{brush.size, color});
+  }
+  else
+  {
+    m_canvas->setBrushPreview(std::nullopt);
+  }
 }
 
 /** Changes the document without releasing the pixels that were moved. */
@@ -1278,19 +1742,29 @@ paint::PaintRect TextureEditor::editSelection(
   return rect;
 }
 
-void TextureEditor::moveSelection(const int x, const int y)
+/** Changes the selected pixels in one undo step. */
+void TextureEditor::changeSelection(
+  const std::function<paint::PaintRect(paint::PaintDocument&)>& change)
 {
-  if (canDrawOnActiveLayer())
+  m_canvas->finishStroke();
+  if (!m_selection.shape().empty() && canDrawOnActiveLayer())
   {
     m_canReplaceOpacity = false;
     editSelection([&](auto& document) {
       document.beginStroke(m_activeLayer);
-      const auto rect = m_selection.move(document, x, y, m_tilesButton->isChecked());
+      const auto rect = change(document);
       m_selection.finishMove(document.endStroke());
       return rect;
     });
     updateSelection();
   }
+}
+
+void TextureEditor::moveSelection(const int x, const int y)
+{
+  changeSelection([&](auto& document) {
+    return m_selection.move(document, x, y, m_tilesButton->isChecked());
+  });
 }
 
 void TextureEditor::eraseSelection()
@@ -1346,6 +1820,34 @@ bool TextureEditor::handleSelectionKey(QKeyEvent* event)
   }
 }
 
+/** Dragging a handle of the selection works like moving it. */
+void TextureEditor::startReshape()
+{
+  m_strokeTool = std::nullopt;
+  if (canDrawOnActiveLayer())
+  {
+    m_strokeTool = PaintTool::Select;
+    m_strokeUsedColor = false;
+    m_movesSelection = true;
+    m_canReplaceOpacity = false;
+    editSelection([&](auto& document) {
+      document.beginStroke(m_activeLayer);
+      return paint::PaintRect{};
+    });
+  }
+}
+
+void TextureEditor::continueReshape(const paint::SelectionShape& shape)
+{
+  if (m_strokeTool == PaintTool::Select)
+  {
+    editSelection([&](auto& document) {
+      return m_selection.reshape(document, shape, m_tilesButton->isChecked());
+    });
+    updateSelection();
+  }
+}
+
 void TextureEditor::startStroke(const QPoint& pixel)
 {
   m_colorBeforeStroke = m_color;
@@ -1392,7 +1894,10 @@ void TextureEditor::startStroke(const QPoint& pixel)
   case PaintTool::Pencil:
   case PaintTool::Eraser:
     m_freehandStroke = paint::FreehandStroke{
-      strokeColor(), strokeOptions(), m_pixelPerfectButton->isChecked()};
+      strokeColor(),
+      strokeOptions(),
+      m_pixelPerfectButton->isChecked(),
+      m_toolOptions->brush(*m_strokeTool)};
     continueStroke(pixel, pixel);
     break;
   case PaintTool::Line:

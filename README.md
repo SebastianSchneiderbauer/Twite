@@ -10,12 +10,14 @@ Twite is in early development and has no releases yet, so you have to [build it 
 
 Open the texture editor with *View > Toggle Texture Editor*, then select a face or click a texture in the browser.
 
-- **Paint:** pencil (B), eraser (E), line (N), rectangle (R), fill (G), select and move (S) and eyedropper (I), with a palette of the texture's colours, a pixel grid and zoom. Textures have their own undo history.
+- **Paint:** pencil (B), eraser (E), line (N), rectangle (R), fill (G), select (S) and eyedropper (I), with a palette of the texture's colours, a pixel grid and zoom. Brushes have a size and an opacity, and the canvas shows what they will cover.
+- **Select:** move, stretch, rotate and flip the selected pixels.
+- **Tabs:** each open texture has a tab with its own undo history. Selecting a brush opens the textures of all its faces. Lock the tabs to keep the current texture in view while you select other things. The + tab creates or imports a texture.
 - **Layers:** the *Layers* button (L) shows them. Add, hide, rename, reorder and merge layers, and set their opacity. A texture with layers keeps them in an OpenRaster file (`textures_src/<name>.ora`), the open format that Krita and GIMP use too.
 - **Seamless textures:** repeat the texture in all directions (T) and draw across its edges. Strokes can also be mirrored (X and Y).
 - **Import:** *File > Import Image...*, or drop or paste an image into the texture editor. A preview shows the result while you choose the size, the part of the image, the colours and the dithering.
 - **Save:** *File > Save Texture* appears in place of *Save Document* while the texture editor has the focus. The original file is kept once as `<name>.png.bak`.
-- **Fork:** *File > Fork Texture...* copies a texture under a new name and can assign the copy to faces. This is how you change textures that cannot be saved in place, such as those in WADs or JPEG files.
+- **Fork:** *File > Fork Texture...* copies a texture under a new name and can assign the copy to faces. With a single face selected, the copy can have exactly the size of that face, already lined up, which makes variations for one specific wall easy. This is how you change textures that cannot be saved in place, such as those in WADs or JPEG files.
 - **New:** *File > New Texture...* creates a blank texture in any size up to 4096 × 4096.
 
 **Current limits:** Twite saves PNG and TGA files only. The Quake, Hexen 2 and Half-Life profiles load their textures from WADs, so you can paint there, but not save, fork or create textures yet. Writing WADs is planned.

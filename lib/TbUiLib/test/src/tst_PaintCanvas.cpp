@@ -17,13 +17,19 @@
  along with Twite. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <QApplication>
 #include <QImage>
+#include <QMouseEvent>
 #include <QSignalSpy>
 #include <QStyle>
 #include <QtTest/QTest>
 
 #include "paint/PaintDocument.h"
 #include "ui/PaintCanvas.h"
+
+#include <cmath>
+#include <optional>
+#include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -56,6 +62,23 @@ QColor colorAt(PaintCanvas& canvas, const QPoint& pixel)
   auto image = QImage{canvas.size(), QImage::Format_RGB32};
   canvas.render(&image);
   return image.pixelColor(positionOf(canvas, pixel));
+}
+
+/** QTest moves the actual mouse pointer if no button is pressed. */
+void moveMouse(
+  PaintCanvas& canvas,
+  const QPoint& position,
+  const Qt::MouseButtons buttons = {},
+  const Qt::KeyboardModifiers modifiers = {})
+{
+  auto event = QMouseEvent{
+    QEvent::MouseMove,
+    QPointF{position},
+    canvas.mapToGlobal(QPointF{position}),
+    Qt::NoButton,
+    buttons,
+    modifiers};
+  QApplication::sendEvent(&canvas, &event);
 }
 
 } // namespace
@@ -287,6 +310,261 @@ TEST_CASE("PaintCanvas")
     canvas.render(&hidden);
     CHECK(shown != hidden);
     CHECK(shown.copy(0, 0, 100, 200) == hidden.copy(0, 0, 100, 200));
+  }
+
+  SECTION("selection handles")
+  {
+    // 12 times 12 pixels for each pixel, and the image starts at 20, 52
+    REQUIRE(canvas.zoom() == Catch::Approx(12.0));
+    const auto start = paint::SelectionShape{paint::PaintRect{4, 2, 6, 4}};
+    canvas.setSelection(start);
+    const auto pixels = [](const double x, const double y) {
+      return QPoint{20 + int(x * 12.0), 52 + int(y * 12.0)};
+    };
+
+    auto shapes = std::vector<paint::SelectionShape>{};
+    QObject::connect(&canvas, &PaintCanvas::reshaped, &canvas, [&](const auto& shape) {
+      shapes.push_back(shape);
+      canvas.setSelection(shape);
+    });
+    auto reshapeStarted = QSignalSpy{&canvas, &PaintCanvas::reshapeStarted};
+    auto started = QSignalSpy{&canvas, &PaintCanvas::strokeStarted};
+    auto finished = QSignalSpy{&canvas, &PaintCanvas::strokeFinished};
+    auto cancelled = QSignalSpy{&canvas, &PaintCanvas::strokeCancelled};
+
+    const auto drag =
+      [&](const QPoint& from, const QPoint& to, const Qt::KeyboardModifiers modifiers) {
+        QTest::mousePress(&canvas, Qt::LeftButton, modifiers, from);
+        CHECK(canvas.strokeActive());
+        moveMouse(canvas, to, Qt::LeftButton, modifiers);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, modifiers, to);
+        CHECK(!canvas.strokeActive());
+        CHECK(started.empty());
+        CHECK(reshapeStarted.size() == 1);
+        CHECK(finished.size() == 1);
+        REQUIRE(!shapes.empty());
+        return shapes.back();
+      };
+
+    SECTION("stretch from an edge")
+    {
+      CHECK(
+        drag(pixels(10, 4), pixels(12, 7), {}).bounds() == paint::PaintRect{4, 2, 8, 4});
+    }
+
+    SECTION("stretch from a corner")
+    {
+      CHECK(
+        drag(pixels(4, 2), pixels(1, 1), {}).bounds() == paint::PaintRect{1, 1, 9, 5});
+    }
+
+    SECTION("stop at one pixel")
+    {
+      CHECK(
+        drag(pixels(4, 2), pixels(15, 7), {}).bounds() == paint::PaintRect{9, 5, 1, 1});
+    }
+
+    SECTION("keep the proportions with shift")
+    {
+      CHECK(
+        drag(pixels(10, 6), pixels(13, 6), Qt::ShiftModifier).bounds()
+        == paint::PaintRect{4, 2, 9, 6});
+    }
+
+    SECTION("keep the opposite side of a rotated selection")
+    {
+      auto rotated = start;
+      rotated.angle = 90.0;
+      canvas.setSelection(rotated);
+
+      // The right side is at the bottom now
+      const auto shape = drag(pixels(7, 7), pixels(7, 8), {});
+      CHECK(shape.width == 7);
+      CHECK(shape.height == 4);
+      CHECK(shape.angle == 90.0);
+      CHECK(shape.centerX == Catch::Approx(7.0));
+      CHECK(shape.centerY == Catch::Approx(4.5));
+    }
+
+    SECTION("rotate")
+    {
+      const auto handle = pixels(7, 2) - QPoint{0, 20};
+      auto expected = start;
+
+      SECTION("and snap to right angles")
+      {
+        expected.angle = 90.0;
+        CHECK(drag(handle, pixels(12, 4) + QPoint{0, 1}, {}) == expected);
+      }
+
+      SECTION("to any angle")
+      {
+        expected.angle = 45.0;
+        const auto shape = drag(handle, pixels(10, 1), {});
+        CHECK(shape.angle == Catch::Approx(45.0).margin(0.5));
+        CHECK(shape.centerX == start.centerX);
+        CHECK(shape.width == start.width);
+      }
+
+      SECTION("counterclockwise")
+      {
+        CHECK(drag(handle, pixels(4, 1), {}).angle == Catch::Approx(315.0).margin(0.5));
+      }
+
+      SECTION("in steps with shift")
+      {
+        CHECK(drag(handle, pixels(9, 0), Qt::ShiftModifier).angle == 30.0);
+      }
+
+      SECTION("and back to exactly nothing")
+      {
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, handle);
+        QTest::mouseMove(&canvas, pixels(10, 1));
+        QTest::mouseMove(&canvas, handle - QPoint{1, 0});
+        CHECK(shapes.back() == start);
+        canvas.finishStroke();
+      }
+    }
+
+    SECTION("can be cancelled")
+    {
+      QTest::mousePress(&canvas, Qt::LeftButton, {}, pixels(10, 4));
+      QTest::mouseMove(&canvas, pixels(12, 4));
+      QTest::keyClick(&canvas, Qt::Key_Escape);
+      CHECK(!canvas.strokeActive());
+      CHECK(cancelled.size() == 1);
+      CHECK(finished.empty());
+    }
+
+    SECTION("don't jump when the shape is wrapped")
+    {
+      canvas.setTiled(true);
+      canvas.setViewState({std::log2(12.0), {8.0, 4.0}, false});
+      QTest::mousePress(&canvas, Qt::LeftButton, {}, pixels(4, 4));
+      QTest::mouseMove(&canvas, pixels(-1, 4));
+      CHECK(shapes.back().bounds() == paint::PaintRect{-1, 2, 11, 4});
+      auto wrapped = shapes.back();
+      wrapped.centerX += 16.0;
+      canvas.setSelection(wrapped);
+      QTest::mouseMove(&canvas, pixels(-2, 4));
+      CHECK(shapes.back().bounds() == paint::PaintRect{-2, 2, 12, 4});
+    }
+
+    SECTION("have cursors, and hide the brush")
+    {
+      canvas.setBrushPreview(BrushPreview{1, QColor{0, 255, 0}});
+      const auto cursorAt = [&](const QPoint& position) {
+        moveMouse(canvas, position);
+        return canvas.cursor().shape();
+      };
+      CHECK(cursorAt(pixels(10, 4)) == Qt::SizeHorCursor);
+      CHECK(colorAt(canvas, {10, 4}) == QColor{0, 0, 255});
+      CHECK(cursorAt(pixels(7, 6)) == Qt::SizeVerCursor);
+      CHECK(cursorAt(pixels(4, 2)) == Qt::SizeFDiagCursor);
+      CHECK(cursorAt(pixels(10, 2)) == Qt::SizeBDiagCursor);
+      CHECK(cursorAt(pixels(7, 2) - QPoint{0, 20}) == Qt::PointingHandCursor);
+      CHECK(cursorAt(pixels(7, 4)) == Qt::SizeAllCursor);
+      CHECK(cursorAt(pixels(14, 7)) == Qt::CrossCursor);
+
+      auto rotated = start;
+      rotated.angle = 90.0;
+      canvas.setSelection(rotated);
+      CHECK(cursorAt(pixels(7, 7)) == Qt::SizeVerCursor);
+    }
+
+    SECTION("leave the inside alone")
+    {
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, pixels(7, 4));
+      CHECK(started.size() == 1);
+      CHECK(reshapeStarted.empty());
+
+      // A small selection consists of handles only, but must still be possible to move
+      canvas.setSelection(paint::SelectionShape{paint::PaintRect{4, 2, 1, 1}});
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, pixels(4.5, 2.5));
+      CHECK(started.size() == 2);
+      CHECK(reshapeStarted.empty());
+    }
+
+    SECTION("disappear with the selection")
+    {
+      canvas.setSelection({});
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, pixels(10, 4));
+      CHECK(reshapeStarted.empty());
+    }
+  }
+
+  SECTION("brush preview")
+  {
+    const auto Blue = QColor{0, 0, 255};
+    const auto Green = QColor{0, 255, 0};
+    canvas.setBrushPreview(BrushPreview{3, Green});
+    CHECK(colorAt(canvas, {8, 4}) == Blue);
+
+    moveMouse(canvas, positionOf(canvas, {8, 4}));
+    CHECK(colorAt(canvas, {8, 4}) == Green);
+    CHECK(colorAt(canvas, {7, 3}) == Green);
+    CHECK(colorAt(canvas, {9, 5}) == Green);
+    CHECK(colorAt(canvas, {10, 4}) == Blue);
+
+    SECTION("has an outline")
+    {
+      auto picture = QImage{canvas.size(), QImage::Format_RGB32};
+      canvas.render(&picture);
+      const auto left = 20 + 7 * 12;
+      const auto y = positionOf(canvas, {8, 4}).y();
+      CHECK(picture.pixelColor(left, y).red() > 200);
+      CHECK(picture.pixelColor(left - 1, y).blue() < 100);
+    }
+
+    SECTION("follows the pointer")
+    {
+      moveMouse(canvas, positionOf(canvas, {2, 4}));
+      CHECK(colorAt(canvas, {8, 4}) == Blue);
+      CHECK(colorAt(canvas, {2, 4}) == Green);
+    }
+
+    SECTION("shows only the outline during a stroke")
+    {
+      QTest::mousePress(&canvas, Qt::LeftButton, {}, positionOf(canvas, {8, 4}));
+      CHECK(colorAt(canvas, {8, 4}) == Blue);
+      QTest::mouseRelease(&canvas, Qt::LeftButton, {}, positionOf(canvas, {8, 4}));
+      CHECK(colorAt(canvas, {8, 4}) == Green);
+    }
+
+    SECTION("disappears")
+    {
+      SECTION("when the pointer leaves")
+      {
+        auto event = QEvent{QEvent::Leave};
+        QApplication::sendEvent(&canvas, &event);
+      }
+
+      SECTION("while space is pressed")
+      {
+        QTest::keyPress(&canvas, Qt::Key_Space);
+      }
+
+      SECTION("without a brush")
+      {
+        canvas.setBrushPreview(std::nullopt);
+      }
+
+      CHECK(colorAt(canvas, {8, 4}) == Blue);
+    }
+  }
+
+  SECTION("view state")
+  {
+    const auto fitted = canvas.viewState();
+    CHECK(fitted.fitted);
+
+    canvas.setViewState({3.0, {2.0, 1.0}, false});
+    CHECK(canvas.zoom() == Catch::Approx(8.0));
+    CHECK(canvas.pixelAt(QRectF{canvas.rect()}.center()) == QPoint{2, 1});
+    CHECK(!canvas.viewState().fitted);
+
+    canvas.setViewState(fitted);
+    CHECK(canvas.zoom() == Catch::Approx(12.0));
   }
 
   SECTION("panning")

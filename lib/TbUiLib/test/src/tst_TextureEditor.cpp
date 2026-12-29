@@ -34,6 +34,7 @@
 #include "fs/TestEnvironment.h"
 #include "gl/GlManager.h"
 #include "gl/ResourceManager.h"
+#include "mdl/BrushBuilder.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
 #include "mdl/EntityNode.h"
@@ -44,6 +45,7 @@
 #include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/TestFactory.h"
+#include "mdl/WorldNode.h"
 #include "paint/PaintDocument.h"
 #include "ui/AppController.h"
 #include "ui/AppControllerFixture.h"
@@ -59,13 +61,16 @@
 #include "ui/PaintLayerList.h"
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
+#include "ui/PaintToolOptions.h"
 #include "ui/ReadImage.h"
 #include "ui/TextureEditor.h"
+#include "ui/TextureTabBar.h"
 
 #include "kd/ranges/contains.h"
 #include "kd/result.h"
 #include "kd/vector_utils.h"
 
+#include <array>
 #include <optional>
 #include <string>
 
@@ -449,7 +454,7 @@ TEST_CASE("TextureEditor")
         CHECK(editor.activeLayer() == 0);
         CHECK(panel->isVisible());
 
-        map.setCurrentMaterialName("missing");
+        map.setCurrentMaterialName("broken");
         CHECK(QTest::qWaitFor([&]() { return !panel->isVisible(); }));
 
         map.setCurrentMaterialName("wall");
@@ -705,6 +710,220 @@ TEST_CASE("TextureEditor")
         CHECK(preview->result().pixel(2, 1) == Red);
         QGuiApplication::clipboard()->clear();
       }
+    }
+
+    SECTION("tabs")
+    {
+      using Names = std::vector<std::string>;
+
+      auto* wallNode =
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+      auto* floorNode =
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "floor"));
+      auto* tabBar = editor.findChild<TextureTabBar*>();
+      REQUIRE(tabBar != nullptr);
+
+      SECTION("follow the selection")
+      {
+        editor.show();
+        mdl::selectNodes(map, {wallNode});
+        CHECK(editor.openMaterials() == Names{"wall"});
+        CHECK(editor.materialName() == "wall");
+        CHECK(tabBar->tabs().front().temporary);
+
+        mdl::selectNodes(map, {floorNode});
+        CHECK(editor.openMaterials() == Names{"wall", "floor"});
+        CHECK(editor.materialName() == "floor");
+
+        mdl::deselectAll(map);
+        CHECK(editor.openMaterials() == Names{"wall", "floor"});
+        mdl::selectNodes(map, {wallNode});
+        CHECK(editor.openMaterials() == Names{"wall"});
+        CHECK(editor.materialName() == "wall");
+      }
+
+      SECTION("open for all selected faces")
+      {
+        editor.show();
+        mdl::selectBrushFaces(
+          map,
+          {{*dynamic_cast<mdl::BrushNode*>(wallNode), 0},
+           {*dynamic_cast<mdl::BrushNode*>(floorNode), 0}});
+        CHECK(editor.openMaterials() == Names{"wall", "floor"});
+        CHECK(editor.materialName() == "floor");
+      }
+
+      SECTION("follow what was selected while the pane was hidden")
+      {
+        mdl::selectNodes(map, {wallNode});
+        CHECK(editor.openMaterials().empty());
+        editor.show();
+        CHECK(editor.materialName() == "wall");
+      }
+
+      SECTION("don't switch while they are locked")
+      {
+        editor.show();
+        mdl::selectNodes(map, {wallNode});
+        editor.setLocked(true);
+        mdl::deselectAll(map);
+        mdl::selectNodes(map, {floorNode});
+        CHECK(editor.openMaterials() == Names{"wall", "floor"});
+        CHECK(editor.materialName() == "wall");
+
+        map.setCurrentMaterialName("floor");
+        CHECK(editor.materialName() == "wall");
+        editor.hide();
+        editor.show();
+        CHECK(editor.materialName() == "wall");
+
+        emit tabBar->tabClicked(1);
+        CHECK(editor.materialName() == "floor");
+
+        emit tabBar->tabClicked(0);
+        editor.setLocked(false);
+        CHECK(editor.materialName() == "floor");
+      }
+
+      SECTION("remember their undo steps, layer and view")
+      {
+        editor.show();
+        map.setCurrentMaterialName("wall");
+        editor.setColor(QColor{255, 0, 0});
+        auto& canvas = editor.canvas();
+        const auto at = positionOf(canvas, 1, 1);
+        drag(canvas, at, at);
+        session.edit("wall", [](auto& doc) { return doc.addLayer(1, "top"); });
+        editor.setActiveLayer(0);
+        canvas.setViewState({3.0, {2.0, 2.0}, false});
+
+        map.setCurrentMaterialName("floor");
+        CHECK(editor.openMaterials() == Names{"wall", "floor"});
+        CHECK(!editor.canUndo());
+
+        emit tabBar->tabClicked(0);
+        CHECK(editor.materialName() == "wall");
+        CHECK(editor.activeLayer() == 0);
+        CHECK(canvas.viewState().logZoom == 3.0);
+        CHECK(!canvas.viewState().fitted);
+        editor.undo();
+        editor.undo();
+        CHECK(pixel(*session.document("wall"), 1, 1) == Blue);
+      }
+
+      SECTION("can be kept and closed")
+      {
+        editor.show();
+        map.setCurrentMaterialName("wall");
+        emit tabBar->tabKept(0);
+        CHECK(!tabBar->tabs().front().temporary);
+        map.setCurrentMaterialName("floor");
+        CHECK(editor.openMaterials() == Names{"wall", "floor"});
+
+        emit tabBar->tabCloseRequested(1);
+        CHECK(editor.openMaterials() == Names{"wall"});
+        CHECK(editor.materialName() == "wall");
+        emit tabBar->tabCloseRequested(0);
+        CHECK(editor.openMaterials().empty());
+        CHECK(editor.materialName().empty());
+        CHECK(session.document("wall") == nullptr);
+      }
+
+      SECTION("keep unsaved strokes after closing")
+      {
+        editor.show();
+        map.setCurrentMaterialName("wall");
+        const auto at = positionOf(editor.canvas(), 1, 1);
+        drag(editor.canvas(), at, at);
+        emit tabBar->tabCloseRequested(0);
+        CHECK(session.isModified("wall"));
+
+        editor.openMaterial("wall");
+        CHECK(editor.canUndo());
+      }
+
+      SECTION("can always create a texture")
+      {
+        editor.show();
+        map.setCurrentMaterialName("wall");
+        editor.setLocked(true);
+        emit tabBar->newTabClicked();
+        emit tabBar->newTabClicked();
+        CHECK(editor.openMaterials() == Names{"wall", ""});
+        CHECK(editor.materialName().empty());
+        CHECK(editor.findChild<QPushButton*>("TextureEditor_New")->isVisible());
+        CHECK(editor.findChild<QPushButton*>("TextureEditor_Import")->isVisible());
+
+        editor.findChild<QPushButton*>("TextureEditor_New")->click();
+        editor.findChild<QLineEdit*>("NewTextureForm_Name")->setText("panel");
+        editor.findChild<QPushButton*>("NewTextureForm_Accept")->click();
+        CHECK(editor.openMaterials() == Names{"wall", "panel"});
+        CHECK(editor.materialName() == "panel");
+      }
+
+      SECTION("save the lock and the brushes")
+      {
+        auto* options = editor.findChild<PaintToolOptions*>();
+        REQUIRE(options != nullptr);
+        editor.setLocked(true);
+        options->setBrush(PaintTool::Pencil, {7, 40});
+        options->setBrush(PaintTool::Eraser, {3, 100});
+
+        auto other = TextureEditor{*document, session};
+        CHECK(!other.locked());
+        other.restoreState(editor.saveState());
+        CHECK(other.locked());
+        auto* otherOptions = other.findChild<PaintToolOptions*>();
+        CHECK(otherOptions->brush(PaintTool::Line).size == 7);
+        CHECK(otherOptions->brush(PaintTool::Pencil).opacity == 40);
+        CHECK(otherOptions->brush(PaintTool::Eraser).size == 3);
+      }
+    }
+
+    SECTION("forks a single face at its size")
+    {
+      auto builder = mdl::BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+      auto brush = builder.createCuboid(vm::vec3d{48, 80, 24}, "wall") | kdl::value();
+      auto* node = mdl::addNode(
+        map,
+        mdl::parentForNodes(map),
+        std::make_unique<mdl::BrushNode>(std::move(brush)));
+      auto* brushNode = dynamic_cast<mdl::BrushNode*>(node);
+      REQUIRE(brushNode != nullptr);
+      const auto topIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
+      REQUIRE(topIndex != std::nullopt);
+
+      editor.show();
+      mdl::selectBrushFaces(map, {{*brushNode, *topIndex}});
+      REQUIRE(editor.materialName() == "wall");
+      editor.setColor(QColor{255, 0, 0});
+      const auto at = positionOf(editor.canvas(), 1, 1);
+      drag(editor.canvas(), at, at);
+
+      auto* form = editor.findChild<NewTextureForm*>();
+      editor.startFork();
+      CHECK(form->copiesFace());
+      editor.findChild<QPushButton*>("NewTextureForm_Accept")->click();
+
+      REQUIRE(editor.materialName() == "wall_2");
+      const auto& copy = *session.document("wall_2");
+      CHECK(copy.bounds() == paint::PaintRect{0, 0, 48, 80});
+      CHECK(mdl::facesWithMaterial(map, "wall_2").size() == 1);
+
+      // The stroke stays in the original, and the copy repeats it
+      CHECK(session.isModified("wall"));
+      auto redPixels = 0;
+      for (auto y = 0; y < copy.height(); ++y)
+      {
+        for (auto x = 0; x < copy.width(); ++x)
+        {
+          redPixels += pixel(copy, x, y) == Red;
+        }
+      }
+      CHECK(redPixels == 48 / 8 * 80 / 4);
+
+      map.undoCommand();
+      CHECK(mdl::facesWithMaterial(map, "wall_2").empty());
     }
 
     SECTION("creates a new texture")
@@ -1023,6 +1242,28 @@ TEST_CASE("TextureEditor")
           CHECK(pixelOf(2, 2) == green);
         }
 
+        SECTION("large and transparent brushes")
+        {
+          auto* options = editor.findChild<PaintToolOptions*>();
+          options->setBrush(PaintTool::Pencil, {3, 100});
+          drag({{2, 2}});
+          CHECK(pixelOf(1, 2) == green);
+          CHECK(pixelOf(3, 3) == green);
+
+          const auto oldPixel = pixelOf(5, 2);
+          QTest::keyClick(&canvas, Qt::Key_BracketRight);
+          CHECK(options->brush(PaintTool::Pencil).size > 3);
+          options->setBrush(PaintTool::Pencil, {1, 50});
+          drag({{5, 2}});
+          CHECK(pixelOf(5, 2) != oldPixel);
+          CHECK(pixelOf(5, 2) != green);
+
+          options->setBrush(PaintTool::Eraser, {3, 100});
+          QTest::keyClick(&canvas, Qt::Key_E);
+          drag({{2, 2}});
+          CHECK(pixelOf(3, 3) == RgbaB{0, 0, 0, 0});
+        }
+
         SECTION("select")
         {
           drag({{0, 0}});
@@ -1059,6 +1300,40 @@ TEST_CASE("TextureEditor")
             CHECK(pixelOf(3, 1) == green);
             emit canvas.strokeCancelled();
             CHECK(pixelOf(0, 0) == green);
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+          }
+
+          SECTION("and turn, flip and stretch")
+          {
+            const auto shown = [&]() {
+              return std::array{
+                pixelOf(0, 0), pixelOf(1, 0), pixelOf(0, 1), pixelOf(1, 1)};
+            };
+            const auto other = pixelOf(1, 1);
+            auto* right = editor.findChild<QToolButton*>("PaintToolOptions_TurnRight");
+            REQUIRE(right->isEnabled());
+            right->click();
+            CHECK(pixelOf(1, 0) == green);
+            editor.undo();
+            CHECK(pixelOf(0, 0) == green);
+
+            editor.findChild<QToolButton*>("PaintToolOptions_FlipY")->click();
+            CHECK(shown()[2] == green);
+            editor.undo();
+
+            emit canvas.reshapeStarted();
+            emit canvas.reshaped(paint::SelectionShape{paint::PaintRect{0, 0, 4, 4}});
+            emit canvas.strokeFinished();
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 4, 4});
+            CHECK(pixelOf(1, 1) == green);
+            CHECK(pixelOf(3, 3) == other);
+            editor.undo();
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+            CHECK(pixelOf(1, 1) == other);
+
+            emit canvas.reshapeStarted();
+            emit canvas.reshaped(paint::SelectionShape{paint::PaintRect{0, 0, 4, 4}});
+            emit canvas.strokeCancelled();
             CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
           }
 

@@ -90,6 +90,7 @@ private:
 
   QFormLayout* m_fieldLayout = nullptr;
   QLineEdit* m_nameEdit = nullptr;
+  QComboBox* m_partComboBox = nullptr;
   QComboBox* m_sizeComboBox = nullptr;
   QComboBox* m_cropComboBox = nullptr;
   QComboBox* m_scalingComboBox = nullptr;
@@ -107,6 +108,9 @@ private:
 
   // The suggested faces follow the selection until the user chooses
   bool m_facesChosen = false;
+
+  // Kept while no face is selected, so that the choice also counts for the next face
+  bool m_wholeTextureChosen = false;
 
 public:
   explicit NewTextureForm(QWidget* parent = nullptr);
@@ -138,6 +142,16 @@ public:
   /** Whether a part of the image is cut off. */
   bool cropsImage() const;
 
+  /**
+   * Lets the user choose between a copy of the whole texture and of the part that the
+   * selected face shows, if there is one. Suggests the face.
+   */
+  void setCopySizes(
+    const TextureSize& textureSize, const std::optional<TextureSize>& faceSize);
+
+  /** Whether only the part that the selected face shows is copied. */
+  bool copiesFace() const;
+
   /** Suggests the selected faces if there are any, and no faces otherwise. */
   void setFaceCounts(size_t selectedFaces, size_t allFaces);
 
@@ -160,6 +174,7 @@ private:
   void createGui();
   void setSizes(const std::vector<TextureSize>& sizes, const TextureSize& size);
   void updateImportOptions();
+  void updateFacesRow();
   void accept();
 };
 

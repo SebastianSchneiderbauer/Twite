@@ -130,6 +130,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintLayerPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToggleButton.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToolBar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToolOptions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PopupButton.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PopupWindow.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PreferenceDialog.cpp
@@ -178,6 +179,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TabBook.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextOutputAdapter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureTabBar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ThreePaneMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TitleBar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TitledPanel.cpp
@@ -330,6 +332,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintLayerPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToggleButton.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToolBar.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToolOptions.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PopupButton.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PopupWindow.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PreferenceDialog.h
@@ -380,6 +383,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TabBook.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextOutputAdapter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureEditor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureTabBar.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ThreePaneMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TitleBar.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TitledPanel.h

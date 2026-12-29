@@ -19,17 +19,21 @@
 
 #pragma once
 
+#include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QPoint>
 #include <QPointF>
+#include <QPolygonF>
 #include <QRect>
 #include <QRectF>
 #include <QWidget>
 
 #include "paint/PaintRect.h"
+#include "paint/PaintSelection.h"
 
 #include <optional>
+#include <vector>
 
 class QPainter;
 class QTimer;
@@ -42,6 +46,17 @@ class PaintDocument;
 namespace tb::ui
 {
 
+/** What a brush would draw at the pointer. */
+struct BrushPreview
+{
+  int size = 1;
+
+  /** Transparent for the eraser. */
+  QColor color = Qt::transparent;
+
+  bool operator==(const BrushPreview& other) const = default;
+};
+
 /**
  * Shows a paint document and turns mouse drags into strokes. It doesn't change the
  * document itself, it only reports the pixels that a stroke goes through. These pixels
@@ -52,6 +67,9 @@ namespace tb::ui
  * The document can be repeated in all directions, to show what it looks like on a large
  * wall. The user can draw on the copies too, and then the reported pixels are the ones
  * that lie outside of the document.
+ *
+ * A selection has handles with which the user can stretch and rotate it. The canvas
+ * reports the new shape, and expects to be told the shape that it should show.
  */
 class PaintCanvas : public QWidget
 {
@@ -60,6 +78,14 @@ public:
   static constexpr double MinZoom = 0.125;
   static constexpr double MaxZoom = 64.0;
   static constexpr double MinGridZoom = 8.0;
+
+  /** The part of the document that is shown, to return to it later. */
+  struct ViewState
+  {
+    double logZoom = 0.0;
+    QPointF center;
+    bool fitted = true;
+  };
 
 private:
   struct View
@@ -90,9 +116,48 @@ private:
   Fade m_mirrorX;
   Fade m_mirrorY;
 
-  // The rectangle remains while the selection fades out
-  QRect m_selectionRect;
+  // The shape remains while the selection fades out
+  paint::SelectionShape m_selectionShape;
   Fade m_selection;
+
+  /** The direction of a handle from the center of the selection, or the rotation. */
+  struct Handle
+  {
+    int x = 0;
+    int y = 0;
+    bool rotates = false;
+  };
+
+  struct HandleDrag
+  {
+    Handle handle;
+    paint::SelectionShape shape;
+    paint::SelectionShape newShape;
+    QPointF start;
+  };
+  std::optional<HandleDrag> m_handleDrag;
+
+  std::optional<BrushPreview> m_brushPreview;
+
+  /** A part of the line around the brush. */
+  struct BrushEdge
+  {
+    QPoint start;
+    int length;
+    bool horizontal;
+
+    /** Whether the brush is below or to the right of it. */
+    bool startsBrush;
+  };
+
+  // The covered pixels relative to the pointer, and the line around them
+  std::vector<paint::PaintRect> m_brushRows;
+  std::vector<BrushEdge> m_brushOutline;
+
+  // Where the mouse is, and the pixel at which the preview is shown now
+  std::optional<QPointF> m_pointer;
+  std::optional<QPoint> m_brushPixel;
+
   bool m_fitted = true;
   QTimer* m_animationTimer = nullptr;
   QElapsedTimer m_animationClock;
@@ -125,8 +190,16 @@ public:
   /** Shows the lines at which strokes are mirrored. */
   void setMirrorLines(bool mirrorX, bool mirrorY);
 
-  /** Shows a frame around the given pixels, or none if there aren't any. */
-  void setSelection(const QRect& selection);
+  /** Shows a frame with handles around the given shape, or none if it's empty. */
+  void setSelection(const paint::SelectionShape& shape);
+
+  /** Shows what the brush would draw at the pointer. */
+  void setBrushPreview(std::optional<BrushPreview> preview);
+
+  ViewState viewState() const;
+
+  /** Shows the given part at once, without moving there. */
+  void setViewState(const ViewState& state);
 
   /** The pixel at the given widget position. */
   QPoint pixelAt(const QPointF& position) const;
@@ -144,6 +217,14 @@ public:
 signals:
   void strokeStarted(const QPoint& pixel);
   void strokeContinued(const QPoint& from, const QPoint& to);
+
+  /**
+   * The user has started to drag a handle of the selection. This counts as a stroke, and
+   * ends like one.
+   */
+  void reshapeStarted();
+  void reshaped(const tb::paint::SelectionShape& shape);
+
   void strokeFinished();
   void strokeCancelled();
   void zoomChanged(double zoom);
@@ -153,6 +234,7 @@ protected:
   void paintEvent(QPaintEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   void hideEvent(QHideEvent* event) override;
+  void leaveEvent(QEvent* event) override;
   void focusOutEvent(QFocusEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
@@ -178,10 +260,24 @@ private:
   void animate();
   void updateCursor();
 
+  QPointF selectionPoint(double x, double y) const;
+  QPolygonF selectionFrame(const QPointF& imageOffset) const;
+  std::vector<Handle> selectionHandles() const;
+  QPointF handlePosition(const Handle& handle) const;
+  std::optional<Handle> handleAt(const QPointF& position) const;
+  Qt::CursorShape handleCursor(const Handle& handle) const;
+  bool selectionContains(const QPoint& pixel) const;
+  QPointF imagePosition(const QPointF& position) const;
+  void dragHandle(const QPointF& position, Qt::KeyboardModifiers modifiers);
+
+  void updateBrushPixel();
+  void updateBrushArea();
+
   void paintImage(QPainter& painter, const QRect& source) const;
   void paintTiles(QPainter& painter, const QRect& pixels) const;
   void paintGrid(QPainter& painter, const QRect& pixels, double opacity) const;
   void paintSelection(QPainter& painter) const;
+  void paintBrush(QPainter& painter) const;
   void paintMirrorLines(QPainter& painter, const QRect& pixels) const;
 };
 

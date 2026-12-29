@@ -28,12 +28,14 @@
 #include <QTimer>
 #include <QWheelEvent>
 
+#include "paint/FreehandStroke.h"
 #include "paint/PaintDocument.h"
 #include "ui/Spring.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 
 namespace tb::ui
 {
@@ -48,6 +50,46 @@ static_assert(ZoomLevels.back() == PaintCanvas::MaxZoom);
 
 constexpr auto FitMargin = 16;
 constexpr auto WheelStep = 120;
+
+constexpr auto HandleSize = 7;
+constexpr auto HandleReach = 7.0;
+constexpr auto StemLength = 20.0;
+
+// Handles in the middle of a shorter side would be in the way
+constexpr auto MinSideWithHandle = 30.0;
+
+constexpr auto SnapAngle = 15.0;
+constexpr auto RightAngleTolerance = 2.0;
+
+QPointF rotate(const QPointF& point, const double degrees)
+{
+  const auto cos = std::cos(degrees * std::numbers::pi / 180.0);
+  const auto sin = std::sin(degrees * std::numbers::pi / 180.0);
+  return {point.x() * cos - point.y() * sin, point.x() * sin + point.y() * cos};
+}
+
+/** In degrees, clockwise. */
+double direction(const QPointF& point)
+{
+  return std::atan2(point.y(), point.x()) * 180.0 / std::numbers::pi;
+}
+
+double normalizeAngle(const double degrees)
+{
+  const auto remainder = std::fmod(degrees, 360.0);
+  const auto result = remainder < 0.0 ? remainder + 360.0 : remainder;
+  // Avoids a negative zero, and adding to a tiny negative number can lead to 360
+  return result == 0.0 || result >= 360.0 ? 0.0 : result;
+}
+
+double snapAngle(const double degrees, const bool coarse)
+{
+  const auto rightAngle = std::round(degrees / 90.0) * 90.0;
+  return normalizeAngle(
+    coarse ? std::round(degrees / SnapAngle) * SnapAngle
+    : std::abs(degrees - rightAngle) <= RightAngleTolerance ? rightAngle
+                                                            : degrees);
+}
 
 QBrush makeCheckerboard()
 {
@@ -182,46 +224,123 @@ void PaintCanvas::setMirrorLines(const bool mirrorX, const bool mirrorY)
   setFade(m_mirrorY, mirrorY);
 }
 
-void PaintCanvas::setSelection(const QRect& selection)
+void PaintCanvas::setSelection(const paint::SelectionShape& shape)
 {
-  if (!selection.isEmpty())
+  if (!shape.empty())
   {
-    m_selectionRect = selection;
+    m_selectionShape = shape;
+    if (m_handleDrag && m_tiles.visible && !m_image.isNull())
+    {
+      // Show the copy that is being dragged
+      const auto align = [](const double from, const double to, const int size) {
+        return from + std::round((to - from) / size) * size;
+      };
+      m_selectionShape.centerX =
+        align(shape.centerX, m_handleDrag->newShape.centerX, m_image.width());
+      m_selectionShape.centerY =
+        align(shape.centerY, m_handleDrag->newShape.centerY, m_image.height());
+    }
   }
-  if (m_selection.visible == selection.isEmpty())
+  if (m_selection.visible == shape.empty())
   {
-    setFade(m_selection, !selection.isEmpty());
+    setFade(m_selection, !shape.empty());
   }
   updateCursor();
+  updateBrushPixel();
   update();
+}
+
+void PaintCanvas::setBrushPreview(std::optional<BrushPreview> preview)
+{
+  if (preview == m_brushPreview)
+  {
+    return;
+  }
+
+  updateBrushArea();
+  const auto sizeChanged =
+    preview && (!m_brushPreview || preview->size != m_brushPreview->size);
+  m_brushPreview = std::move(preview);
+  if (sizeChanged)
+  {
+    m_brushRows = paint::brushRows(m_brushPreview->size);
+    m_brushOutline.clear();
+
+    // The parts of the edge between two rows that belong to the first one only
+    const auto addEdges = [&](
+                            const auto& row, const auto* other, const bool startsBrush) {
+      const auto y = startsBrush ? row.y : row.y + 1;
+      const auto end = row.x + row.width;
+      const auto otherStart = other ? std::clamp(other->x, row.x, end) : end;
+      const auto otherEnd = other ? std::clamp(other->x + other->width, row.x, end) : end;
+      if (otherStart > row.x)
+      {
+        m_brushOutline.push_back({{row.x, y}, otherStart - row.x, true, startsBrush});
+      }
+      if (end > otherEnd)
+      {
+        m_brushOutline.push_back({{otherEnd, y}, end - otherEnd, true, startsBrush});
+      }
+    };
+
+    for (size_t i = 0; i < m_brushRows.size(); ++i)
+    {
+      const auto& row = m_brushRows[i];
+      addEdges(row, i > 0 ? &m_brushRows[i - 1] : nullptr, true);
+      addEdges(row, i + 1 < m_brushRows.size() ? &m_brushRows[i + 1] : nullptr, false);
+      m_brushOutline.push_back({{row.x, row.y}, 1, false, true});
+      m_brushOutline.push_back({{row.x + row.width, row.y}, 1, false, false});
+    }
+  }
+  updateBrushPixel();
+  updateBrushArea();
+}
+
+PaintCanvas::ViewState PaintCanvas::viewState() const
+{
+  return {m_targetView.logZoom, m_targetView.center, m_fitted};
+}
+
+void PaintCanvas::setViewState(const ViewState& state)
+{
+  m_fitted = state.fitted;
+  setTargetView(state.fitted ? fittedView() : View{state.logZoom, state.center}, false);
 }
 
 QPoint PaintCanvas::pixelAt(const QPointF& position) const
 {
-  const auto imagePosition = (position - origin()) / std::exp2(m_view.logZoom);
-  return {int(std::floor(imagePosition.x())), int(std::floor(imagePosition.y()))};
+  const auto point = imagePosition(position);
+  return {int(std::floor(point.x())), int(std::floor(point.y()))};
 }
 
 bool PaintCanvas::strokeActive() const
 {
-  return m_strokePixel.has_value();
+  return m_strokePixel || m_handleDrag;
 }
 
 void PaintCanvas::finishStroke()
 {
-  if (m_strokePixel)
+  if (strokeActive())
   {
     m_strokePixel = std::nullopt;
+    m_handleDrag = std::nullopt;
     emit strokeFinished();
+    updateCursor();
+    updateBrushPixel();
+    updateBrushArea();
   }
 }
 
 void PaintCanvas::cancelStroke()
 {
-  if (m_strokePixel)
+  if (strokeActive())
   {
     m_strokePixel = std::nullopt;
+    m_handleDrag = std::nullopt;
     emit strokeCancelled();
+    updateCursor();
+    updateBrushPixel();
+    updateBrushArea();
   }
 }
 
@@ -289,6 +408,10 @@ void PaintCanvas::paintEvent(QPaintEvent* event)
   if (m_selection.opacity > 0.0)
   {
     paintSelection(painter);
+  }
+  if (m_brushPixel)
+  {
+    paintBrush(painter);
   }
 }
 
@@ -359,18 +482,85 @@ void PaintCanvas::paintSelection(QPainter& painter) const
     for (auto x = -copies; x <= copies; ++x)
     {
       const auto offset = QPoint{x * m_image.width(), y * m_image.height()};
-      const auto frame =
-        widgetRect(QRectF{m_selectionRect.translated(offset)}).adjusted(-1, -1, 0, 0);
+      const auto frame = selectionFrame(offset);
       // Dark and light, so that the frame can be seen on any texture
+      painter.setRenderHint(QPainter::Antialiasing, m_selectionShape.angle != 0.0);
       painter.setPen(QPen{Qt::white, 0});
-      painter.drawRect(frame);
+      painter.drawPolygon(frame);
       painter.setPen(QPen{Qt::black, 0, Qt::CustomDashLine});
       auto pen = painter.pen();
       pen.setDashPattern({4.0, 4.0});
       painter.setPen(pen);
-      painter.drawRect(frame);
+      painter.drawPolygon(frame);
     }
   }
+
+  painter.setRenderHint(QPainter::Antialiasing);
+  for (const auto& handle : selectionHandles())
+  {
+    const auto position = handlePosition(handle);
+    // Lines are sharp in the middle of a pixel
+    const auto center =
+      QPointF{std::floor(position.x()) + 0.5, std::floor(position.y()) + 0.5};
+    if (handle.rotates)
+    {
+      const auto edge = selectionPoint(0.0, handle.y > 0 ? 0.5 : -0.5);
+      painter.setPen(QPen{QColor{0, 0, 0, 160}, 3.0});
+      painter.drawLine(edge, center);
+      painter.setPen(QPen{Qt::white, 1.0});
+      painter.drawLine(edge, center);
+    }
+
+    painter.setPen(QPen{Qt::black, 1.0});
+    painter.setBrush(Qt::white);
+    if (handle.rotates)
+    {
+      painter.drawEllipse(center, 4.0, 4.0);
+    }
+    else
+    {
+      const auto offset = (HandleSize - 1) / 2.0;
+      painter.drawRect(
+        QRectF{center - QPointF{offset, offset}, QSizeF(HandleSize - 1, HandleSize - 1)});
+    }
+  }
+  painter.setRenderHint(QPainter::Antialiasing, false);
+}
+
+void PaintCanvas::paintBrush(QPainter& painter) const
+{
+  painter.setOpacity(1.0);
+  if (!strokeActive() && m_brushPreview->color.alpha() > 0)
+  {
+    for (const auto& row : m_brushRows)
+    {
+      painter.fillRect(
+        widgetRect(QRectF(
+          m_brushPixel->x() + row.x, m_brushPixel->y() + row.y, row.width, row.height)),
+        m_brushPreview->color);
+    }
+  }
+
+  // Dark around the brush and light within it, so that it can be seen on any texture
+  const auto zoom = std::exp2(m_view.logZoom);
+  const auto drawEdges = [&](const bool outside) {
+    for (const auto& edge : m_brushOutline)
+    {
+      const auto start =
+        widgetRect(QRectF{*m_brushPixel + edge.start, QSizeF{}}).topLeft();
+      const auto x = std::round(start.x());
+      const auto y = std::round(start.y());
+      const auto length = std::max(1.0, std::round(edge.length * zoom));
+      const auto across = edge.startsBrush == outside ? -1.0 : 0.0;
+      const auto extra = outside ? 1.0 : 0.0;
+      const auto rect = edge.horizontal
+                          ? QRectF{x - extra, y + across, length + 2.0 * extra, 1.0}
+                          : QRectF{x + across, y - extra, 1.0, length + 2.0 * extra};
+      painter.fillRect(rect, outside ? QColor{0, 0, 0, 200} : QColor{255, 255, 255, 220});
+    }
+  };
+  drawEdges(true);
+  drawEdges(false);
 }
 
 void PaintCanvas::paintMirrorLines(QPainter& painter, const QRect& pixels) const
@@ -416,7 +606,16 @@ void PaintCanvas::resizeEvent(QResizeEvent* event)
 void PaintCanvas::hideEvent(QHideEvent* event)
 {
   finishStroke();
+  m_pointer = std::nullopt;
+  updateBrushPixel();
   QWidget::hideEvent(event);
+}
+
+void PaintCanvas::leaveEvent(QEvent* event)
+{
+  m_pointer = std::nullopt;
+  updateBrushPixel();
+  QWidget::leaveEvent(event);
 }
 
 void PaintCanvas::focusOutEvent(QFocusEvent* event)
@@ -424,6 +623,7 @@ void PaintCanvas::focusOutEvent(QFocusEvent* event)
   // The key release goes to the widget that has the focus now
   m_spacePressed = false;
   updateCursor();
+  updateBrushPixel();
   QWidget::focusOutEvent(event);
 }
 
@@ -454,6 +654,7 @@ void PaintCanvas::keyPressEvent(QKeyEvent* event)
   case Qt::Key_Space:
     m_spacePressed = true;
     updateCursor();
+    updateBrushPixel();
     break;
   default:
     QWidget::keyPressEvent(event);
@@ -467,6 +668,7 @@ void PaintCanvas::keyReleaseEvent(QKeyEvent* event)
   {
     m_spacePressed = false;
     updateCursor();
+    updateBrushPixel();
   }
   else
   {
@@ -476,7 +678,8 @@ void PaintCanvas::keyReleaseEvent(QKeyEvent* event)
 
 void PaintCanvas::mousePressEvent(QMouseEvent* event)
 {
-  if (!m_document || m_strokePixel || m_panPosition)
+  m_pointer = event->position();
+  if (!m_document || strokeActive() || m_panPosition)
   {
     return;
   }
@@ -487,20 +690,38 @@ void PaintCanvas::mousePressEvent(QMouseEvent* event)
   {
     m_panPosition = event->position();
     updateCursor();
+    updateBrushPixel();
   }
   else if (event->button() == Qt::LeftButton)
   {
-    m_strokePixel = pixelAt(event->position());
-    emit strokeStarted(*m_strokePixel);
+    if (const auto handle = handleAt(event->position()))
+    {
+      m_handleDrag = HandleDrag{
+        *handle, m_selectionShape, m_selectionShape, imagePosition(event->position())};
+      updateCursor();
+      emit reshapeStarted();
+    }
+    else
+    {
+      m_strokePixel = pixelAt(event->position());
+      emit strokeStarted(*m_strokePixel);
+    }
+    updateBrushPixel();
+    updateBrushArea();
   }
 }
 
 void PaintCanvas::mouseMoveEvent(QMouseEvent* event)
 {
+  m_pointer = event->position();
   if (m_panPosition)
   {
     pan(event->position() - *m_panPosition);
     m_panPosition = event->position();
+  }
+  else if (m_handleDrag)
+  {
+    dragHandle(event->position(), event->modifiers());
   }
   else if (m_strokePixel)
   {
@@ -516,6 +737,7 @@ void PaintCanvas::mouseMoveEvent(QMouseEvent* event)
   {
     updateCursor();
   }
+  updateBrushPixel();
 }
 
 void PaintCanvas::mouseReleaseEvent(QMouseEvent* event)
@@ -524,6 +746,7 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent* event)
   {
     m_panPosition = std::nullopt;
     updateCursor();
+    updateBrushPixel();
   }
   else if (event->button() == Qt::LeftButton)
   {
@@ -652,11 +875,12 @@ void PaintCanvas::pan(const QPointF& delta)
     const auto oldCenter = m_targetView.center;
     m_targetView.center = clampCenter(oldCenter - offset);
     m_view.center += m_targetView.center - oldCenter;
-    if (!m_strokePixel)
+    if (!strokeActive())
     {
       // The pixels of a stroke must stay comparable
       moveToNearestTile();
     }
+    updateBrushPixel();
     update();
   }
 }
@@ -728,6 +952,7 @@ void PaintCanvas::setTargetView(const View& view, const bool animate)
   {
     emit zoomChanged(zoom());
   }
+  updateBrushPixel();
   update();
 }
 
@@ -767,6 +992,7 @@ void PaintCanvas::animate()
     m_view = m_targetView;
     m_velocity = {};
   }
+  updateBrushPixel();
   update();
 }
 
@@ -786,17 +1012,253 @@ void PaintCanvas::updateCursor()
   }
   else
   {
-    auto pixel = pixelAt(mapFromGlobal(QCursor::pos()));
-    if (m_tiles.visible && !m_image.isNull())
+    const auto position = m_pointer.value_or(QPointF{mapFromGlobal(QCursor::pos())});
+    const auto handle =
+      m_handleDrag ? std::optional{m_handleDrag->handle} : handleAt(position);
+    setCursor(
+      handle ? handleCursor(*handle)
+      : m_selection.visible && selectionContains(pixelAt(position)) ? Qt::SizeAllCursor
+                                                                    : Qt::CrossCursor);
+  }
+}
+
+/** The position in the image, in which a pixel has the size 1. */
+QPointF PaintCanvas::imagePosition(const QPointF& position) const
+{
+  return (position - origin()) / std::exp2(m_view.logZoom);
+}
+
+/** The widget position of a point of the selection, whose sides are at -0.5 and 0.5. */
+QPointF PaintCanvas::selectionPoint(const double x, const double y) const
+{
+  const auto& shape = m_selectionShape;
+  const auto offset = rotate({x * shape.width, y * shape.height}, shape.angle);
+  const auto center = QPointF{shape.centerX, shape.centerY};
+  return origin() + (center + offset) * std::exp2(m_view.logZoom);
+}
+
+QPolygonF PaintCanvas::selectionFrame(const QPointF& imageOffset) const
+{
+  const auto offset = imageOffset * std::exp2(m_view.logZoom);
+  if (m_selectionShape.angle == 0.0)
+  {
+    // The line goes around the pixels
+    const auto frame = QRectF{selectionPoint(-0.5, -0.5), selectionPoint(0.5, 0.5)}
+                         .translated(offset)
+                         .adjusted(-1, -1, 0, 0);
+    return {frame.topLeft(), frame.topRight(), frame.bottomRight(), frame.bottomLeft()};
+  }
+  return QPolygonF{
+    selectionPoint(-0.5, -0.5),
+    selectionPoint(0.5, -0.5),
+    selectionPoint(0.5, 0.5),
+    selectionPoint(-0.5, 0.5)}
+    .translated(offset);
+}
+
+std::vector<PaintCanvas::Handle> PaintCanvas::selectionHandles() const
+{
+  const auto zoom = std::exp2(m_view.logZoom);
+  auto result = std::vector<Handle>{};
+
+  if (m_handleDrag && m_handleDrag->handle.rotates)
+  {
+    // It must not change sides while it's dragged
+    result.push_back(m_handleDrag->handle);
+  }
+  else
+  {
+    // Above the selection, below it, or else within it
+    const auto visibleRect = QRectF{rect()}.adjusted(6.0, 6.0, -6.0, -6.0);
+    const auto above = Handle{0, -1, true};
+    const auto below = Handle{0, 1, true};
+    result.push_back(
+      visibleRect.contains(handlePosition(above))   ? above
+      : visibleRect.contains(handlePosition(below)) ? below
+                                                    : Handle{0, 0, true});
+  }
+
+  for (auto y = -1; y <= 1; ++y)
+  {
+    for (auto x = -1; x <= 1; ++x)
     {
-      pixel = {
-        m_selectionRect.x()
-          + paint::wrapPosition(pixel.x() - m_selectionRect.x(), m_image.width()),
-        m_selectionRect.y()
-          + paint::wrapPosition(pixel.y() - m_selectionRect.y(), m_image.height())};
+      const auto isCorner = x != 0 && y != 0;
+      const auto side = x == 0 ? m_selectionShape.width : m_selectionShape.height;
+      if (isCorner || ((x != 0 || y != 0) && side * zoom >= MinSideWithHandle))
+      {
+        result.push_back({x, y, false});
+      }
     }
-    const auto movesSelection = m_selection.visible && m_selectionRect.contains(pixel);
-    setCursor(movesSelection ? Qt::SizeAllCursor : Qt::CrossCursor);
+  }
+  return result;
+}
+
+QPointF PaintCanvas::handlePosition(const Handle& handle) const
+{
+  if (handle.rotates)
+  {
+    const auto stem = handle.y < 0 ? -StemLength : StemLength;
+    return selectionPoint(0.0, handle.y > 0 ? 0.5 : -0.5)
+           + rotate({0.0, stem}, m_selectionShape.angle);
+  }
+  return selectionPoint(handle.x / 2.0, handle.y / 2.0);
+}
+
+std::optional<PaintCanvas::Handle> PaintCanvas::handleAt(const QPointF& position) const
+{
+  if (!m_selection.visible || m_image.isNull())
+  {
+    return std::nullopt;
+  }
+
+  // A small selection must still be possible to move
+  const auto side =
+    std::min(m_selectionShape.width, m_selectionShape.height) * std::exp2(m_view.logZoom);
+  const auto pixel = pixelAt(position);
+  if (side < MinSideWithHandle && m_selectionShape.contains(pixel.x(), pixel.y()))
+  {
+    return std::nullopt;
+  }
+
+  auto result = std::optional<Handle>{};
+  auto closest = HandleReach;
+  for (const auto& handle : selectionHandles())
+  {
+    const auto offset = position - handlePosition(handle);
+    const auto distance = std::hypot(offset.x(), offset.y());
+    if (distance <= closest)
+    {
+      closest = distance;
+      result = handle;
+    }
+  }
+  return result;
+}
+
+Qt::CursorShape PaintCanvas::handleCursor(const Handle& handle) const
+{
+  if (handle.rotates)
+  {
+    return m_handleDrag ? Qt::ClosedHandCursor : Qt::PointingHandCursor;
+  }
+
+  // Opposite directions have the same cursor
+  const auto angle = direction(QPointF(handle.x, handle.y)) + m_selectionShape.angle;
+  switch (int(std::lround(normalizeAngle(angle) / 45.0)) % 4)
+  {
+  case 0:
+    return Qt::SizeHorCursor;
+  case 1:
+    return Qt::SizeFDiagCursor;
+  case 2:
+    return Qt::SizeVerCursor;
+  default:
+    return Qt::SizeBDiagCursor;
+  }
+}
+
+bool PaintCanvas::selectionContains(const QPoint& pixel) const
+{
+  if (!m_tiles.visible || m_image.isNull())
+  {
+    return m_selectionShape.contains(pixel.x(), pixel.y());
+  }
+
+  // A large selection can cover several copies of the pixel
+  const auto bounds = m_selectionShape.bounds();
+  const auto startX =
+    bounds.x + paint::wrapPosition(pixel.x() - bounds.x, m_image.width());
+  const auto startY =
+    bounds.y + paint::wrapPosition(pixel.y() - bounds.y, m_image.height());
+  for (auto y = startY; y < bounds.y + bounds.height; y += m_image.height())
+  {
+    for (auto x = startX; x < bounds.x + bounds.width; x += m_image.width())
+    {
+      if (m_selectionShape.contains(x, y))
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void PaintCanvas::dragHandle(
+  const QPointF& position, const Qt::KeyboardModifiers modifiers)
+{
+  const auto& [handle, oldShape, lastShape, start] = *m_handleDrag;
+  const auto shiftPressed = bool(modifiers & Qt::ShiftModifier);
+  const auto center = QPointF{oldShape.centerX, oldShape.centerY};
+  const auto end = imagePosition(position);
+
+  auto shape = oldShape;
+  if (handle.rotates)
+  {
+    shape.angle = snapAngle(
+      oldShape.angle + direction(end - center) - direction(start - center), shiftPressed);
+  }
+  else
+  {
+    const auto offset = rotate(end - start, -oldShape.angle);
+    auto width = oldShape.width + handle.x * offset.x();
+    auto height = oldShape.height + handle.y * offset.y();
+    if (shiftPressed && handle.x != 0 && handle.y != 0)
+    {
+      const auto maxFactor = double(paint::SelectionShape::MaxSize)
+                             / std::max(oldShape.width, oldShape.height);
+      const auto factor = std::clamp(
+        std::max(width / oldShape.width, height / oldShape.height), 0.0, maxFactor);
+      width = oldShape.width * factor;
+      height = oldShape.height * factor;
+    }
+
+    const auto toSize = [](const double size) {
+      return int(
+        std::lround(std::clamp(size, 1.0, double(paint::SelectionShape::MaxSize))));
+    };
+    shape.width = toSize(width);
+    shape.height = toSize(height);
+
+    // The opposite side stays where it is
+    const auto centerOffset = rotate(
+      {handle.x * (shape.width - oldShape.width) / 2.0,
+       handle.y * (shape.height - oldShape.height) / 2.0},
+      oldShape.angle);
+    shape.centerX += centerOffset.x();
+    shape.centerY += centerOffset.y();
+  }
+
+  if (shape != lastShape)
+  {
+    m_handleDrag->newShape = shape;
+    emit reshaped(shape);
+  }
+}
+
+/** Moves the preview of the brush to the pointer, or hides it. */
+void PaintCanvas::updateBrushPixel()
+{
+  const auto isVisible = m_brushPreview && m_pointer && m_document && !m_panPosition
+                         && !m_spacePressed && !m_handleDrag
+                         && (m_strokePixel || !handleAt(*m_pointer));
+  const auto pixel = isVisible ? std::optional{pixelAt(*m_pointer)} : std::nullopt;
+  if (pixel != m_brushPixel)
+  {
+    updateBrushArea();
+    m_brushPixel = pixel;
+    updateBrushArea();
+  }
+}
+
+void PaintCanvas::updateBrushArea()
+{
+  if (m_brushPixel && m_brushPreview)
+  {
+    const auto size = m_brushPreview->size;
+    const auto offset = QPoint{size / 2, size / 2};
+    update(widgetRect(QRectF{*m_brushPixel - offset, QSizeF(size, size)})
+             .toAlignedRect()
+             .adjusted(-2, -2, 2, 2));
   }
 }
 

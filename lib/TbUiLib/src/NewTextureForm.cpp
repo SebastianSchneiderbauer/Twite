@@ -27,6 +27,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 #include "ui/ViewConstants.h"
@@ -193,7 +194,8 @@ std::string NewTextureForm::name() const
 
 TextureFaces NewTextureForm::faces() const
 {
-  return TextureFaces(m_facesComboBox->currentData().toInt());
+  return copiesFace() ? TextureFaces::Selected
+                      : TextureFaces(m_facesComboBox->currentData().toInt());
 }
 
 void NewTextureForm::start(const Mode mode, const std::string& name)
@@ -224,6 +226,13 @@ void NewTextureForm::start(const Mode mode, const std::string& name)
   m_nameEdit->setSelection(
     int(text.lastIndexOf('/')) + 1, int(text.size() - text.lastIndexOf('/')) - 1);
   m_facesChosen = false;
+  m_wholeTextureChosen = false;
+  {
+    // Forgets the previous copy without telling anyone, the form isn't ready yet
+    const auto blocker = QSignalBlocker{m_partComboBox};
+    m_partComboBox->clear();
+  }
+  setCopySizes({0, 0}, std::nullopt);
 }
 
 void NewTextureForm::startImport(
@@ -319,6 +328,41 @@ void NewTextureForm::updateImportOptions()
   }
 }
 
+void NewTextureForm::setCopySizes(
+  const TextureSize& textureSize, const std::optional<TextureSize>& faceSize)
+{
+  const auto copiedFace = copiesFace();
+  {
+    const auto blocker = QSignalBlocker{m_partComboBox};
+    m_partComboBox->clear();
+    if (m_mode == Mode::Copy && faceSize)
+    {
+      m_partComboBox->addItem(
+        tr("Whole texture (%1)").arg(formatSize(textureSize)), false);
+      m_partComboBox->addItem(tr("Selected face (%1)").arg(formatSize(*faceSize)), true);
+      m_partComboBox->setCurrentIndex(m_wholeTextureChosen ? 0 : 1);
+    }
+  }
+  m_fieldLayout->setRowVisible(m_partComboBox, m_partComboBox->count() > 0);
+
+  updateFacesRow();
+  if (copiesFace() != copiedFace)
+  {
+    emit textureChanged();
+  }
+}
+
+bool NewTextureForm::copiesFace() const
+{
+  return m_mode == Mode::Copy && m_partComboBox->currentData().toBool();
+}
+
+/** The other faces don't show the same part, so they can't use the texture. */
+void NewTextureForm::updateFacesRow()
+{
+  m_fieldLayout->setRowVisible(m_facesComboBox, !copiesFace());
+}
+
 void NewTextureForm::setFaceCounts(const size_t selectedFaces, const size_t allFaces)
 {
   const auto chosenFaces = m_facesComboBox->currentData();
@@ -392,6 +436,10 @@ void NewTextureForm::createGui()
   m_nameEdit = new QLineEdit{};
   m_nameEdit->setObjectName("NewTextureForm_Name");
 
+  m_partComboBox = createOptionBox(
+    "NewTextureForm_Part",
+    tr("A copy of a face has the size of that face, and is lined up already"));
+
   m_sizeComboBox = new QComboBox{};
   m_sizeComboBox->setObjectName("NewTextureForm_Size");
   m_sizeComboBox->setEditable(true);
@@ -441,6 +489,7 @@ void NewTextureForm::createGui()
   m_fieldLayout->setContentsMargins(0, 0, 0, 0);
   m_fieldLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   m_fieldLayout->addRow(tr("New name"), m_nameEdit);
+  m_fieldLayout->addRow(tr("Part"), m_partComboBox);
   m_fieldLayout->addRow(tr("Size"), m_sizeRow);
   m_fieldLayout->addRow(tr("Colors"), m_colorsRow);
   m_fieldLayout->addRow(tr("Use on"), m_facesComboBox);
@@ -461,7 +510,15 @@ void NewTextureForm::createGui()
   layout->addWidget(m_messageLabel);
   layout->addLayout(buttonLayout);
   setLayout(layout);
+  m_fieldLayout->setRowVisible(m_partComboBox, false);
 
+  // The form changes the entries silently, so this is always a choice of the user. It's
+  // stored first because the listeners can call setCopySizes.
+  connect(m_partComboBox, &QComboBox::currentIndexChanged, this, [&]() {
+    m_wholeTextureChosen = !copiesFace();
+    updateFacesRow();
+    emit textureChanged();
+  });
   connect(m_facesComboBox, &QComboBox::activated, this, [&]() { m_facesChosen = true; });
   connect(m_nameEdit, &QLineEdit::textChanged, this, &NewTextureForm::textureChanged);
   connect(
