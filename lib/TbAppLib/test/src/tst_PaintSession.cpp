@@ -364,6 +364,72 @@ TEST_CASE("PaintSession")
     }
   }
 
+  SECTION("fork")
+  {
+    processResources();
+    REQUIRE(session.open("wall").is_success());
+
+    const auto material = [&](const std::string& name) -> const gl::Material& {
+      const auto* result =
+        document->map().assetManager().materialManager().material(name);
+      REQUIRE(result != nullptr);
+      return *result;
+    };
+
+    SECTION("moves unsaved changes to the new texture")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      processResources();
+      REQUIRE(textures.pixel(wall(), 2, 1) == Red);
+
+      REQUIRE(session.fork("wall", "base/wall_2").is_success());
+      processResources();
+
+      // the original is as it was before
+      CHECK(env.loadFile("textures/wall.tga") == makeTga(8, 4, Blue));
+      CHECK(!session.isModified("wall"));
+      CHECK(!session.document("wall")->canUndo());
+      CHECK(documentPixel(*session.document("wall"), 2, 1) == Blue);
+      CHECK(textures.pixel(wall(), 2, 1) == Blue);
+
+      CHECK(std::filesystem::exists(env.dir() / "textures/base/wall_2.tga"));
+      CHECK(!session.isModified("base/wall_2"));
+      CHECK(textures.pixel(material("base/wall_2"), 2, 1) == Red);
+      CHECK(textures.pixel(material("base/wall_2"), 3, 1) == Blue);
+
+      session.edit("base/wall_2", undo);
+      processResources();
+      CHECK(session.isModified("base/wall_2"));
+      CHECK(textures.pixel(material("base/wall_2"), 2, 1) == Blue);
+      CHECK(!session.isModified("wall"));
+
+      CHECK(!session.fileWasChanged("base/wall_2"));
+      CHECK(session.save("base/wall_2").is_success());
+    }
+
+    SECTION("a saved texture keeps its undo history")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      REQUIRE(session.save("wall").is_success());
+
+      REQUIRE(session.fork("wall", "wall_2").is_success());
+      processResources();
+      CHECK(session.document("wall")->canUndo());
+      CHECK(session.document("wall_2") == nullptr);
+
+      const auto* newDocument = session.open("wall_2") | kdl::value();
+      CHECK(documentPixel(*newDocument, 2, 1) == Red);
+    }
+
+    SECTION("changes nothing if the name is in use")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      CHECK(session.fork("wall", "broken").is_error());
+      CHECK(session.isModified("wall"));
+      CHECK(env.loadFile("textures/broken.tga") == "not an image");
+    }
+  }
+
   SECTION("save")
   {
     const auto redo = [](paint::PaintDocument& paintDocument) {

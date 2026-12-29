@@ -136,6 +136,16 @@ public:
    */
   Result<void> save(const std::string& materialName);
 
+  /**
+   * Saves the paint document of the given material as the texture of a new material and
+   * reloads the assets, see mdl::AssetManager::newTextureFilePath for the new name.
+   *
+   * Unsaved changes move to the new material together with the undo history, and the
+   * given material returns to what is in its texture file. The paint document must have
+   * been opened, and there must not be an active stroke.
+   */
+  Result<void> fork(const std::string& materialName, const std::string& newMaterialName);
+
 private:
   Result<paint::PaintDocument> loadPaintDocument(const std::string& materialName) const;
 
