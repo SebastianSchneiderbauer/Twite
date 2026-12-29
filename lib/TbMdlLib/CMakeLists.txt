@@ -173,6 +173,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ReparentNodesCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RepeatStack.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RockFormation.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SaveTexture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Selection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SelectionChange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SelectionCommand.cpp
