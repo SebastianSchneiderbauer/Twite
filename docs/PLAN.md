@@ -216,9 +216,9 @@ The paint engine comes first and has no user interface, so it can be tested on i
 - [x] **Undo.** Record the changed rectangle of a stroke, not the whole image. One drag is one undo step. The history has no memory limit yet; add one before large images are common.
 - [x] **Connect to the live path.** Turn a flattened rectangle into one `TexturePatch` per mip level, in the format of the texture. Refuse compressed textures with a clear message.
 - [x] **Paint session.** Load an existing texture into a paint document, refer to it by material name, and reapply unsaved pixels after an asset reload.
-- [ ] **Editor pane.** Add a third widget to the splitter in `MapWindow`, with a `QPainter` canvas, zoom and pixel grid. Save its size like the others.
-- [ ] **Tools.** Pencil, eraser, eyedropper and fill, plus a palette panel.
-- [ ] **Undo focus.** The focused pane decides whether undo and redo act on the map or on the texture.
+- [x] **Editor pane.** Add a third widget to the splitter in `MapWindow`, with a `QPainter` canvas, zoom and pixel grid. Save its size like the others.
+- [ ] **Tools.** Eraser, eyedropper and fill, plus a palette panel. The pencil came with the editor pane, with a plain colour button.
+- [x] **Undo focus.** The focused pane decides whether undo and redo act on the map or on the texture.
 - [ ] **Proof.** Drag the pencil and watch the wall change during the stroke, then reload the assets and check that the unsaved strokes are still there.
 
 ### Notes on paint sessions
@@ -230,6 +230,14 @@ Still open, to be solved with saving in milestone 4 at the latest:
 - Unsaved strokes are lost without a warning when the map window closes.
 - If the texture file changes on disk, a paint document with unsaved strokes keeps its old pixels and doesn’t say so.
 - Two windows with the same texture have separate paint documents, and so do two shader materials that use the same image.
+
+### Notes on the editor pane
+
+*View > Toggle Texture Editor* (Ctrl+6, or Cmd+6 on macOS) shows the pane, which is hidden at first. It follows the current material, so it shows the texture of the last selected face or the texture clicked in the browser. Selecting a whole brush doesn’t change it.
+
+- **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
+- **Pan:** scroll on a trackpad, drag with the middle button, or drag with Space held.
+- **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy, paste and duplicate still act on the map.
 
 ### Notes on the vendored code
 
