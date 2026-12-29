@@ -48,8 +48,7 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
   auto* appName = new QLabel{tr("Twite")};
   setHeaderStyle(appName);
 
-  auto* appLongName =
-    new QLabel{tr("TrenchBroom with integrated texture editing")};
+  auto* appLongName = new QLabel{tr("TrenchBroom with integrated texture editing")};
   setInfoStyle(appLongName);
 
   auto* appLine = new BorderLine{};
