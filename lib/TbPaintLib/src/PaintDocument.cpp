@@ -141,6 +141,24 @@ PaintRect PaintDocument::moveLayer(const size_t index, const size_t newIndex)
   return changeLayers(std::move(layers));
 }
 
+PaintRect PaintDocument::mergeLayerDown(const size_t index)
+{
+  contract_pre(index > 0 && index < m_layers.size());
+
+  const auto& upper = m_layers[index];
+  const auto& lower = m_layers[index - 1];
+  contract_pre(upper.m_visible && lower.m_visible);
+
+  auto pixels = std::vector<unsigned char>(size_t(m_width) * size_t(m_height) * 4);
+  lower.m_image->blendOver(pixels, bounds(), lower.m_opacity);
+  upper.m_image->blendOver(pixels, bounds(), upper.m_opacity);
+
+  auto layers = m_layers;
+  layers[index - 1] = PaintLayer{lower.m_name, PaintImage{m_width, m_height, pixels}};
+  layers.erase(layers.begin() + std::ptrdiff_t(index));
+  return changeLayers(std::move(layers));
+}
+
 PaintRect PaintDocument::setLayerName(const size_t index, std::string name)
 {
   contract_pre(index < m_layers.size());

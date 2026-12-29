@@ -80,6 +80,30 @@ TEST_CASE("PaintDocument")
   auto document = PaintDocument{filled(4, 2, Blue)};
   const auto bounds = PaintRect{0, 0, 4, 2};
 
+  SECTION("mergeLayerDown")
+  {
+    document.addLayer(1, "Middle");
+    document.addLayer(2, "Top");
+    document.beginStroke(1);
+    document.draw(
+      [](auto& image) { return image.setPixel(1, 0, RgbaB{255, 0, 0, 255}); });
+    document.endStroke();
+    document.setLayerOpacity(1, 100);
+
+    const auto before = document.flatten(bounds);
+    CHECK(document.mergeLayerDown(1) == bounds);
+    REQUIRE(document.layers().size() == 2);
+    CHECK(document.layers()[0].name() == "Background");
+    CHECK(document.layers()[0].opacity() == 255);
+    CHECK(document.layers()[1].name() == "Top");
+    CHECK(document.flatten(bounds) == before);
+
+    document.undo();
+    REQUIRE(document.layers().size() == 3);
+    CHECK(document.layers()[1].opacity() == 100);
+    CHECK(document.flatten(bounds) == before);
+  }
+
   SECTION("constructor with layers")
   {
     auto layers = std::vector<PaintLayer>{};

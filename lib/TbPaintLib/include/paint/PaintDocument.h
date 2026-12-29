@@ -105,8 +105,10 @@ private:
   std::optional<Stroke> m_stroke;
 
 public:
+  static constexpr auto DefaultLayerName = "Background";
+
   /** Creates a document with one layer. */
-  explicit PaintDocument(PaintImage image, std::string layerName = "Background");
+  explicit PaintDocument(PaintImage image, std::string layerName = DefaultLayerName);
 
   /** The layers from bottom to top. There must be at least one, all of the same size. */
   explicit PaintDocument(std::vector<PaintLayer> layers);
@@ -131,6 +133,13 @@ public:
 
   /** Moves a layer so that it has the given new index. */
   PaintRect moveLayer(size_t index, size_t newIndex);
+
+  /**
+   * Merges a layer into the one below it, which must exist. The result has the name of
+   * the lower layer. Both layers must be visible, so that the document looks the same as
+   * before, apart from rounding.
+   */
+  PaintRect mergeLayerDown(size_t index);
 
   PaintRect setLayerName(size_t index, std::string name);
   PaintRect setLayerVisible(size_t index, bool visible);
