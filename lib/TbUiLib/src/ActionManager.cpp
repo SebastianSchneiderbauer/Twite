@@ -1893,6 +1893,18 @@ void ActionManager::createViewMenu()
       return context.hasDocument() && context.mapWindow().inspectorVisible();
     },
   }));
+  viewMenu.addItem(addAction(
+    Action{
+      "Menu/View/Toggle Texture Editor",
+      "Toggle Texture Editor",
+      ActionContext::Any,
+      KeySequence{"Ctrl+6"},
+      [](auto& context) { context.mapWindow().toggleTextureEditor(); },
+      [](const auto& context) { return context.hasDocument(); },
+      [](const auto& context) {
+        return context.hasDocument() && context.mapWindow().textureEditorVisible();
+      },
+    }));
   viewMenu.addItem(addAction(Action{
     "Menu/View/Maximize Current View",
     "Maximize Current View",

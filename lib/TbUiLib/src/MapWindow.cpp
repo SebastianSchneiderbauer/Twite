@@ -109,6 +109,7 @@
 #include "ui/SignalDelayer.h"
 #include "ui/Splitter.h"
 #include "ui/SwitchableMapViewContainer.h"
+#include "ui/TextureEditor.h"
 #include "ui/VertexTool.h"
 #include "ui/ViewUtils.h"
 #include "ui/WadUtils.h"
@@ -370,6 +371,21 @@ void MapWindow::updateActionStateDelayed()
 
 void MapWindow::updateUndoRedoActions()
 {
+  if (textureEditorHasFocus())
+  {
+    if (m_undoAction)
+    {
+      m_undoAction->setText("Undo Texture Edit");
+      m_undoAction->setEnabled(m_textureEditor->canUndo());
+    }
+    if (m_redoAction)
+    {
+      m_redoAction->setText("Redo Texture Edit");
+      m_redoAction->setEnabled(m_textureEditor->canRedo());
+    }
+    return;
+  }
+
   const auto& map = m_document->map();
   if (m_undoAction)
   {
@@ -428,7 +444,9 @@ void MapWindow::createGui()
 
   m_hSplitter = new Splitter{Qt::Horizontal, DrawKnob::No};
   m_hSplitter->setChildrenCollapsible(false);
-  m_hSplitter->setObjectName("MapWindow_HorizontalSplitter");
+  // The saved sizes depend on the number of panes, so they need another name than those
+  // of versions with two panes.
+  m_hSplitter->setObjectName("MapWindow_HorizontalSplitter3");
 
   m_vSplitter = new Splitter{Qt::Vertical, DrawKnob::No};
   m_vSplitter->setChildrenCollapsible(false);
@@ -444,6 +462,9 @@ void MapWindow::createGui()
   // SwitchableMapViewContainer should have constructed a MapViewBase
   contract_assert(m_currentMapView);
 
+  m_textureEditor = new TextureEditor{document(), *m_paintSession};
+  m_textureEditor->setObjectName("MapWindow_TextureEditor");
+
   m_inspector = new Inspector{m_appController, document()};
   m_inspector->setObjectName("Inspector");
 
@@ -454,6 +475,7 @@ void MapWindow::createGui()
   m_vSplitter->addWidget(m_infoPanel);
 
   m_hSplitter->addWidget(m_vSplitter);
+  m_hSplitter->addWidget(m_textureEditor);
   m_hSplitter->addWidget(m_inspector);
 
   // configure minimum sizes
@@ -461,6 +483,7 @@ void MapWindow::createGui()
   m_infoPanel->setMinimumSize(100, 100);
 
   m_vSplitter->setMinimumSize(100, 100);
+  m_textureEditor->setMinimumSize(250, 100);
   m_inspector->setMinimumSize(350, 100);
 
   // resize only the map view when the window resizes
@@ -468,9 +491,10 @@ void MapWindow::createGui()
   m_vSplitter->setStretchFactor(1, 0);
   m_hSplitter->setStretchFactor(0, 1);
   m_hSplitter->setStretchFactor(1, 0);
+  m_hSplitter->setStretchFactor(2, 0);
 
   // give most of the space to the map view
-  m_hSplitter->setSizes(QList<int>{1'000'000, 1});
+  m_hSplitter->setSizes(QList<int>{1'000'000, 1, 1});
   m_vSplitter->setSizes(QList<int>{1'000'000, 1});
 
   auto* windowLayout = new QVBoxLayout{};
@@ -489,6 +513,8 @@ void MapWindow::createGui()
 
   restoreWidgetState(m_hSplitter);
   restoreWidgetState(m_vSplitter);
+  m_textureEditor->hide();
+  restoreWidgetState(m_textureEditor);
   restoreWidgetState(m_inspector);
   restoreWidgetState(m_infoPanel);
 }
@@ -967,6 +993,11 @@ void MapWindow::bindEvents()
   connect(m_autosaveTimer, &QTimer::timeout, this, &MapWindow::triggerAutosave);
   connect(qApp, &QApplication::focusChanged, this, &MapWindow::focusChange);
   connect(
+    m_textureEditor,
+    &TextureEditor::undoStateChanged,
+    this,
+    &MapWindow::updateUndoRedoActions);
+  connect(
     m_gridChoice,
     QOverload<int>::of(&QComboBox::activated),
     this,
@@ -1294,6 +1325,12 @@ void MapWindow::closeDocument()
 
 void MapWindow::undo()
 {
+  if (textureEditorHasFocus())
+  {
+    m_textureEditor->undo();
+    return;
+  }
+
   if (canUndo() && !m_mapView->cancelMouseDrag() && !m_inspector->cancelMouseDrag())
   {
     m_document->map().undoCommand();
@@ -1302,6 +1339,12 @@ void MapWindow::undo()
 
 void MapWindow::redo()
 {
+  if (textureEditorHasFocus())
+  {
+    m_textureEditor->redo();
+    return;
+  }
+
   if (canRedo())
   {
     m_document->map().redoCommand();
@@ -1310,12 +1353,21 @@ void MapWindow::redo()
 
 bool MapWindow::canUndo() const
 {
-  return m_document->map().canUndoCommand();
+  return textureEditorHasFocus() ? m_textureEditor->canUndo()
+                                 : m_document->map().canUndoCommand();
 }
 
 bool MapWindow::canRedo() const
 {
-  return m_document->map().canRedoCommand();
+  return textureEditorHasFocus() ? m_textureEditor->canRedo()
+                                 : m_document->map().canRedoCommand();
+}
+
+bool MapWindow::textureEditorHasFocus() const
+{
+  // This is the widget that gets the focus back after a menu was used
+  const auto* widget = focusWidget();
+  return widget && !m_textureEditor->isHidden() && m_textureEditor->isAncestorOf(widget);
 }
 
 void MapWindow::repeatLastCommands()
@@ -2060,6 +2112,32 @@ bool MapWindow::infoPanelVisible() const
   return m_infoPanel->isVisible();
 }
 
+void MapWindow::toggleTextureEditor()
+{
+  if (!m_textureEditor->isHidden())
+  {
+    m_textureEditor->hide();
+    return;
+  }
+
+  m_textureEditor->show();
+
+  // Without this, the pane has its minimum width when it's shown for the first time
+  auto sizes = m_hSplitter->sizes();
+  if (sizes[1] <= m_textureEditor->minimumWidth())
+  {
+    const auto extraWidth = std::max(0, sizes[0] / 2 - sizes[1]);
+    sizes[0] -= extraWidth;
+    sizes[1] += extraWidth;
+    m_hSplitter->setSizes(sizes);
+  }
+}
+
+bool MapWindow::textureEditorVisible() const
+{
+  return m_textureEditor->isVisible();
+}
+
 void MapWindow::toggleInspector()
 {
   m_inspector->setHidden(!m_inspector->isHidden());
@@ -2513,6 +2591,7 @@ void MapWindow::closeEvent(QCloseEvent* event)
   saveWidgetState(this);
   saveWidgetState(m_hSplitter);
   saveWidgetState(m_vSplitter);
+  saveWidgetState(m_textureEditor);
   saveWidgetState(m_inspector);
   saveWidgetState(m_infoPanel);
 

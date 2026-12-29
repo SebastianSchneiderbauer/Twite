@@ -1,0 +1,294 @@
+/*
+ Copyright (C) 2026 Sebastian Schneiderbauer
+
+ This file is part of Twite, a fork of TrenchBroom.
+
+ Twite is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Twite is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Twite. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include <QLabel>
+#include <QtTest/QTest>
+
+#include "fs/TestEnvironment.h"
+#include "gl/GlManager.h"
+#include "gl/ResourceManager.h"
+#include "mdl/EntityNode.h"
+#include "mdl/GameConfigFixture.h"
+#include "mdl/Map.h"
+#include "mdl/MapFormat.h"
+#include "mdl/Map_Nodes.h"
+#include "paint/PaintDocument.h"
+#include "ui/AppController.h"
+#include "ui/AppControllerFixture.h"
+#include "ui/CatchConfig.h"
+#include "ui/MapDocument.h"
+#include "ui/MapViewBase.h"
+#include "ui/MapWindow.h"
+#include "ui/PaintCanvas.h"
+#include "ui/PaintSession.h"
+#include "ui/TextureEditor.h"
+
+#include "kd/result.h"
+#include "kd/vector_utils.h"
+
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace tb::ui
+{
+namespace
+{
+
+/** An uncompressed TGA image that is filled with blue. */
+std::string makeTga(const int width, const int height)
+{
+  auto result = std::string(18, '\0');
+  result[2] = 2;
+  result[12] = char(width);
+  result[14] = char(height);
+  result[16] = 32;
+  result[17] = 0x28;
+  for (auto i = 0; i < width * height; ++i)
+  {
+    result += std::string{"\xff\0\0\xff", 4};
+  }
+  return result;
+}
+
+RgbaB pixel(const paint::PaintDocument& document, const int x, const int y)
+{
+  const auto pixels = document.flatten({x, y, 1, 1});
+  return RgbaB{pixels[0], pixels[1], pixels[2], pixels[3]};
+}
+
+/** The canvas shows the middle of the document in its own middle. */
+QPoint positionOf(const PaintCanvas& canvas, const int x, const int y)
+{
+  for (auto wy = 0; wy < canvas.height(); ++wy)
+  {
+    for (auto wx = 0; wx < canvas.width(); ++wx)
+    {
+      if (canvas.pixelAt(QPointF(wx, wy)) == QPoint{x, y})
+      {
+        return {wx + 1, wy + 1};
+      }
+    }
+  }
+  FAIL("the pixel is not in view");
+  return {};
+}
+
+void drag(PaintCanvas& canvas, const QPoint& from, const QPoint& to)
+{
+  QTest::mousePress(&canvas, Qt::LeftButton, {}, from);
+  QTest::mouseMove(&canvas, to);
+  QTest::mouseRelease(&canvas, Qt::LeftButton, {}, to);
+}
+
+} // namespace
+
+TEST_CASE("TextureEditor")
+{
+  const auto Red = RgbaB{255, 0, 0, 255};
+  const auto Blue = RgbaB{0, 0, 255, 255};
+
+  auto env = fs::TestEnvironment{[](auto& e) {
+    e.createDirectory("textures");
+    e.createFile("textures/wall.tga", makeTga(8, 4));
+    e.createFile("textures/floor.tga", makeTga(16, 16));
+    e.createFile("textures/broken.tga", "not an image");
+  }};
+
+  auto gameInfo = mdl::DefaultGameInfo;
+  gameInfo.gameConfig.materialConfig.extensions = {".tga"};
+  gameInfo.gameConfig.materialConfig.palette = std::filesystem::path{};
+  gameInfo.gamePathPreference =
+    Preference<std::filesystem::path>{"Tests/TextureEditor/Path", env.dir()};
+
+  auto appControllerFixture = AppControllerFixture{};
+  auto& appController = appControllerFixture.appController();
+  auto document = MapDocument::createDocument(
+                    appController.environmentConfig(),
+                    gameInfo,
+                    mdl::MapFormat::Valve,
+                    vm::bbox3d{8192.0},
+                    appController.taskManager(),
+                    appController.glManager().resourceManager())
+                  | kdl::value();
+  auto& map = document->map();
+
+  SECTION("on its own")
+  {
+    auto session = PaintSession{*document};
+    auto editor = TextureEditor{*document, session};
+    editor.setAttribute(Qt::WA_DontShowOnScreen);
+    editor.resize(400, 400);
+
+    auto* message = editor.findChild<QLabel*>("TextureEditor_Message");
+    auto* name = editor.findChild<QLabel*>("TextureEditor_Name");
+    REQUIRE(message != nullptr);
+    REQUIRE(name != nullptr);
+
+    SECTION("only reads textures while it's visible")
+    {
+      map.setCurrentMaterialName("wall");
+      CHECK(session.document("wall") == nullptr);
+
+      editor.show();
+      CHECK(session.document("wall") != nullptr);
+      CHECK(editor.materialName() == "wall");
+    }
+
+    SECTION("follows the current material")
+    {
+      editor.show();
+      CHECK(message->isVisible());
+      CHECK(!editor.canUndo());
+
+      map.setCurrentMaterialName("wall");
+      CHECK(!message->isVisible());
+      CHECK(name->text() == "wall");
+
+      map.setCurrentMaterialName("floor");
+      CHECK(name->text() == "floor");
+      CHECK(session.document("wall") == nullptr);
+
+      map.setCurrentMaterialName("broken");
+      CHECK(message->isVisible());
+      CHECK(message->text().contains("broken"));
+      CHECK(editor.materialName().empty());
+
+      map.setCurrentMaterialName("missing");
+      CHECK(message->isVisible());
+    }
+
+    SECTION("draws with the pencil")
+    {
+      map.setCurrentMaterialName("wall");
+      editor.show();
+      editor.setColor(QColor{255, 0, 0});
+
+      auto& canvas = editor.canvas();
+      const auto from = positionOf(canvas, 1, 1);
+      const auto to = positionOf(canvas, 4, 1);
+
+      drag(canvas, from, to);
+      const auto& paintDocument = *session.document("wall");
+      CHECK(pixel(paintDocument, 0, 1) == Blue);
+      CHECK(pixel(paintDocument, 1, 1) == Red);
+      CHECK(pixel(paintDocument, 2, 1) == Red);
+      CHECK(pixel(paintDocument, 4, 1) == Red);
+      CHECK(pixel(paintDocument, 5, 1) == Blue);
+      CHECK(name->text() == "wall (unsaved)");
+
+      SECTION("a drag is one undo step")
+      {
+        editor.undo();
+        CHECK(pixel(paintDocument, 1, 1) == Blue);
+        CHECK(pixel(paintDocument, 4, 1) == Blue);
+        CHECK(!editor.canUndo());
+        CHECK(name->text() == "wall");
+
+        editor.redo();
+        CHECK(pixel(paintDocument, 4, 1) == Red);
+        CHECK(!editor.canRedo());
+      }
+
+      SECTION("undo during a stroke only cancels that stroke")
+      {
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
+        CHECK(pixel(paintDocument, 6, 3) == Red);
+
+        editor.undo();
+        CHECK(pixel(paintDocument, 6, 3) == Blue);
+        CHECK(pixel(paintDocument, 1, 1) == Red);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
+        CHECK(editor.canUndo());
+        CHECK(!editor.canRedo());
+      }
+
+      SECTION("strokes are kept while another texture is shown")
+      {
+        map.setCurrentMaterialName("floor");
+        CHECK(!editor.canUndo());
+        map.setCurrentMaterialName("wall");
+        CHECK(editor.canUndo());
+        CHECK(name->text() == "wall (unsaved)");
+      }
+
+      SECTION("switching the texture during a stroke ends the stroke")
+      {
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 3));
+        map.setCurrentMaterialName("floor");
+        QTest::mouseMove(&canvas, to);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, to);
+
+        CHECK(!session.document("wall")->strokeActive());
+        CHECK(!session.isModified("floor"));
+      }
+    }
+  }
+
+  SECTION("in a map window")
+  {
+    mdl::addNodes(
+      map,
+      mdl::parentForNodes(map),
+      kdl::vec_from<std::unique_ptr<mdl::Node>>(
+        std::make_unique<mdl::EntityNode>(mdl::Entity{})));
+    map.setCurrentMaterialName("wall");
+
+    // The window isn't shown because the map views cannot render without their shaders
+    auto window = MapWindow{appController, std::move(document)};
+    auto* editor = window.findChild<TextureEditor*>();
+    REQUIRE(editor != nullptr);
+    CHECK(editor->isHidden());
+
+    window.toggleTextureEditor();
+    CHECK(!editor->isHidden());
+
+    SECTION("undo acts on the pane with the focus")
+    {
+      REQUIRE(!window.textureEditorHasFocus());
+      CHECK(window.canUndo());
+
+      editor->canvas().setFocus();
+      REQUIRE(window.textureEditorHasFocus());
+      CHECK(!window.canUndo());
+      window.undo();
+      CHECK(map.canUndoCommand());
+
+      window.currentMapViewBase()->setFocus();
+      REQUIRE(!window.textureEditorHasFocus());
+      window.undo();
+      CHECK(!map.canUndoCommand());
+      CHECK(window.canRedo());
+
+      editor->canvas().setFocus();
+      CHECK(!window.canRedo());
+    }
+
+    SECTION("hiding the pane gives undo back to the map")
+    {
+      editor->canvas().setFocus();
+      window.toggleTextureEditor();
+      CHECK(editor->isHidden());
+      CHECK(!window.textureEditorHasFocus());
+      CHECK(window.canUndo());
+    }
+  }
+}
+
+} // namespace tb::ui

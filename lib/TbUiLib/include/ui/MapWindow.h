@@ -83,6 +83,7 @@ class ObjExportDialog;
 class PaintSession;
 class SignalDelayer;
 class SwitchableMapViewContainer;
+class TextureEditor;
 class Tool;
 
 class MapWindow : public QMainWindow
@@ -109,6 +110,7 @@ private:
   QPointer<MapViewBase> m_currentMapView;
   InfoPanel* m_infoPanel = nullptr;
   Console* m_console = nullptr;
+  TextureEditor* m_textureEditor = nullptr;
   Inspector* m_inspector = nullptr;
 
   QComboBox* m_gridChoice = nullptr;
@@ -245,6 +247,9 @@ public:
   bool canUndo() const;
   bool canRedo() const;
 
+  /** Whether undo and redo act on the texture instead of the map. */
+  bool textureEditorHasFocus() const;
+
   void repeatLastCommands();
   void clearRepeatableCommands();
   bool hasRepeatableCommands() const;
@@ -358,6 +363,9 @@ public:
 
   void toggleInfoPanel();
   bool infoPanelVisible() const;
+
+  void toggleTextureEditor();
+  bool textureEditorVisible() const;
 
   void toggleInspector();
   bool inspectorVisible() const;
