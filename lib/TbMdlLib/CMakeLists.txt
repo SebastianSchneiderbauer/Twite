@@ -119,6 +119,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Patches.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Picking.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_ReplaceMaterial.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_FaceTexture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Selection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_World.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map.cpp
