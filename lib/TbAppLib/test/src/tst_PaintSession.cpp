@@ -478,6 +478,19 @@ TEST_CASE("PaintSession")
       CHECK(!env.directoryExists("textures_src"));
     }
 
+    SECTION("a single layer with its own name has a layer file")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", [](auto& paintDocument) {
+        return paintDocument.setLayerName(0, "Bricks");
+      });
+      REQUIRE(session.save("wall").is_success());
+
+      auto otherSession = PaintSession{*document};
+      const auto* otherDocument = otherSession.open("wall") | kdl::value();
+      CHECK(otherDocument->layers().front().name() == "Bricks");
+    }
+
     SECTION("are saved and opened again")
     {
       REQUIRE(session.open("wall").is_success());

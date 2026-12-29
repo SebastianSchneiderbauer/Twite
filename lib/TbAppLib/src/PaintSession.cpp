@@ -70,8 +70,9 @@ bool haveSamePixels(const paint::PaintDocument& lhs, const paint::PaintDocument&
 /** Whether a texture file cannot hold everything that the document contains. */
 bool needsLayerFile(const paint::PaintDocument& document)
 {
-  return document.layers().size() > 1 || !document.layers().front().visible()
-         || document.layers().front().opacity() != 255;
+  const auto& layer = document.layers().front();
+  return document.layers().size() > 1 || !layer.visible() || layer.opacity() != 255
+         || layer.name() != paint::PaintDocument::DefaultLayerName;
 }
 
 bool canShow(const gl::Texture& texture, const paint::PaintDocument& document)
