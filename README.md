@@ -2,13 +2,24 @@
 
 ![Twite icon](app/TrenchBroom/resources/graphics/images/AppIcon.png)
 
-**TrenchBroom with integrated texture editing.** Twite is a level editor for Quake-engine based games that will put a layered pixel art editor beside the map view, so that every brush stroke shows in the 3D view as it happens.
+**TrenchBroom with integrated texture editing.** Twite is a level editor for Quake-engine based games with a pixel art editor beside the map view. Every brush stroke shows on the walls in the 3D view as it happens.
 
-Twite is in early development. The texture editor does not exist yet, see the [plan](docs/PLAN.md).
+Twite is in early development and has no releases yet, so you have to [build it yourself](BUILD.md). So far it has only been tested on macOS. The [plan](docs/PLAN.md) shows what is done and what comes next.
+
+## Texture editing
+
+Open the texture editor with *View > Toggle Texture Editor*, then select a face or click a texture in the browser.
+
+- **Paint:** pencil (B), eraser (E), eyedropper (I) and fill (G), with a palette of the texture's colours, a pixel grid and zoom. Textures have their own undo history.
+- **Save:** *File > Save Texture* appears in place of *Save Document* while the texture editor has the focus. The original file is kept once as `<name>.png.bak`.
+- **Fork:** *File > Fork Texture...* copies a texture under a new name and can assign the copy to faces. This is how you change textures that cannot be saved in place, such as those in WADs or JPEG files.
+- **New:** *File > New Texture...* creates a blank texture in any size up to 4096 × 4096.
+
+**Current limits:** Twite saves PNG and TGA files only. The Quake, Hexen 2 and Half-Life profiles load their textures from WADs, so you can paint there, but not save, fork or create textures yet. Layers, importing images and writing WADs are planned.
 
 ## Relation to TrenchBroom
 
-Twite is a modified version of [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom) by Kristian Duske and the TrenchBroom contributors. It was forked in December 2026 from commit `8a938d8`; the git history shows every change since. It is not affiliated with the TrenchBroom project, so please report Twite's bugs [here](https://github.com/SebastianSchneiderbauer/Twite/issues) and not there.
+Twite is a modified version of [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom) by Kristian Duske and the TrenchBroom contributors. It was forked in December 2026 from commit `8a938d8`; the [comparison with TrenchBroom](https://github.com/TrenchBroom/TrenchBroom/compare/master...SebastianSchneiderbauer:Twite:master) shows every change since. It is not affiliated with the TrenchBroom project, so please report Twite's bugs [here](https://github.com/SebastianSchneiderbauer/Twite/issues) and not there.
 
 Twite uses its own settings folder and can be installed beside TrenchBroom. Maps stay compatible with both. New maps use the Valve 220 format by default.
 

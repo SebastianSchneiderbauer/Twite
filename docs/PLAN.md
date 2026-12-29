@@ -157,24 +157,18 @@ Milestones 1 to 4 are broken down below. Plan each later milestone in the reposi
 
 ### Repository setup
 
-Create `twite` on GitHub as an **empty public repository**, without a README, license or .gitignore. A plain repository is safer than GitHub’s Fork button: in a fork, new pull requests target TrenchBroom by default.
-
-Before pushing, turn off Actions under Settings → Actions → General. Upstream’s workflows expect signing keys and start on every pushed tag. Then run:
+The repository is a GitHub fork of TrenchBroom since 29 December 2026, and its main branch is `master`. It started as a plain repository, whose whole history moved over. To set up a clone:
 
 ```bash
-git clone https://github.com/TrenchBroom/TrenchBroom.git twite
-cd twite
-git remote rename origin upstream
+git clone https://github.com/SebastianSchneiderbauer/Twite.git
+cd Twite
+git remote add upstream https://github.com/TrenchBroom/TrenchBroom.git
 git remote set-url --push upstream DISABLED
-git remote add origin https://github.com/<your-name>/twite.git
-git switch -c main 8a938d8
-git push -u origin main
-git push origin v2026.3-RC1
 ```
 
-The clone must be complete, not shallow, and the tag must be there: the build reads its version number from `git describe`. Commit `8a938d8` is the version this plan was written against. It is on upstream's master, 82 commits after 2026.3-RC1; later release tags sit on separate release branches.
+**New pull requests target TrenchBroom by default**, because this is a fork. Always choose Twite as the target, with `gh pr create --repo SebastianSchneiderbauer/Twite` on the command line.
 
-Save this plan in the repository as `docs/PLAN.md`.
+The clone must be complete, not shallow, and the tag must be there: the build reads its version number from `git describe`. Commit `8a938d8` is the version this plan was written against. It is on upstream's master, 82 commits after 2026.3-RC1; later release tags sit on separate release branches.
 
 ### Working rules
 
@@ -188,7 +182,7 @@ Save this plan in the repository as `docs/PLAN.md`.
 ### Milestone 1: fork and rename
 
 - [ ] **Baseline.** Build the `TrenchBroom` target unchanged with Qt 6.10, and with GCC 13 or later on Linux. Run all tests and note any that already fail. Done on macOS: all pass except `IssueBrowserView`, which crashes at random in upstream too. Linux and Windows are still open. Don't set `CCACHE_BASEDIR` locally, it breaks the `Unzip` test.
-- [ ] **CI.** Remove `pr-bot`, `cherry-pick`, `pr-build-feedback` and `clean-commit`. Strip signing, notarization and manual deployment from the three platform workflows, switch the branch from `master` to `main`, then turn Actions back on. The files are done; Actions are not switched yet.
+- [ ] **CI.** Remove `pr-bot`, `cherry-pick`, `pr-build-feedback` and `clean-commit`. Strip signing, notarization and manual deployment from the three platform workflows, then turn Actions on. The files are done; Actions cannot run yet.
 - [x] **App identity.** Change the name and domain in `app/TrenchBroom/src/Main.cpp`, and the output name in `app/TrenchBroom/CMakeLists.txt`. Update the desktop, plist and Windows resource files. Use a placeholder icon for now.
 - [x] **Settings folder.** In `SystemPaths.cpp`, change `.TrenchBroom` to `.twite`, plus the log file name and the shared data folder.
 - [x] **Visible text.** Update `AppInfoPanel.cpp`, `AboutDialog.cpp`, `ActionManager.cpp` and `CrashDialog.cpp`. The About dialog credits Kristian Duske and the TrenchBroom contributors and links to both repositories.

@@ -6,10 +6,10 @@ To see how releases of TrenchBroom are packaged, consult our CI scripts instead.
 
 ## All Platforms
 
-First, clone the TrenchBroom repository:
+First, clone the Twite repository. The clone must not be shallow, because the version number comes from its tags:
 
 ```bash
-git clone https://github.com/TrenchBroom/TrenchBroom.git
+git clone https://github.com/SebastianSchneiderbauer/Twite.git
 ```
 
 ## Dependencies
