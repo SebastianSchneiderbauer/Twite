@@ -300,6 +300,12 @@ private:
 
   /** The selected face if it's the only one and it has the texture that is shown. */
   std::optional<mdl::BrushFaceHandle> faceToFork() const;
+
+  /**
+   * Outlines the pixels that can be seen in the map while a face is forked, and as long
+   * as only one face is selected or uses the texture.
+   */
+  void updateFaceOutline();
   void createTexture();
   void closeForm();
 

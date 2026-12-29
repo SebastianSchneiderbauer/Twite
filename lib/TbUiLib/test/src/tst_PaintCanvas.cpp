@@ -118,6 +118,27 @@ TEST_CASE("PaintCanvas")
     CHECK(colorAt(canvas, {15, 7}) == QColor{0, 0, 255});
   }
 
+  SECTION("outlines the part that a face shows")
+  {
+    const auto before = canvas.grab().toImage();
+    canvas.setFaceOutline(QRectF{4, 2, 6, 4}, false);
+    CHECK(canvas.zoom() == Catch::Approx(12.0));
+    CHECK(canvas.grab().toImage() != before);
+
+    canvas.setFaceOutline({}, false);
+    CHECK(canvas.faceOutline().isEmpty());
+    CHECK(canvas.grab().toImage() == before);
+
+    // More than the document, so the view makes room for the copies
+    canvas.setFaceOutline(QRectF{0, 0, 32, 8}, true);
+    CHECK(canvas.zoom() == Catch::Approx(6.0));
+    CHECK(canvas.pixelAt(QRectF{canvas.rect()}.center()) == QPoint{16, 4});
+
+    canvas.setDocument(&document);
+    CHECK(canvas.faceOutline().isEmpty());
+    CHECK(canvas.grab().toImage() == before);
+  }
+
   SECTION("documentDidChange")
   {
     document.beginStroke(0);

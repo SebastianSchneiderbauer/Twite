@@ -116,6 +116,12 @@ private:
   Fade m_mirrorX;
   Fade m_mirrorY;
 
+  // The part of the document that a face shows, which remains while it fades out. The
+  // copies around the image are shown too if the face shows more than the image.
+  QPolygonF m_faceOutline;
+  Fade m_faceOutlineFade;
+  Fade m_faceCopies;
+
   // The shape remains while the selection fades out
   paint::SelectionShape m_selectionShape;
   Fade m_selection;
@@ -190,6 +196,16 @@ public:
   /** Shows the lines at which strokes are mirrored. */
   void setMirrorLines(bool mirrorX, bool mirrorY);
 
+  /**
+   * Shows which part of the document is visible on a face, or nothing if the outline is
+   * empty. If the outline goes beyond the document, the document can be repeated behind
+   * it.
+   */
+  void setFaceOutline(const QPolygonF& outline, bool showCopies);
+
+  /** The outline that is shown, or an empty one. */
+  QPolygonF faceOutline() const;
+
   /** Shows a frame with handles around the given shape, or none if it's empty. */
   void setSelection(const paint::SelectionShape& shape);
 
@@ -246,6 +262,7 @@ protected:
 private:
   QPointF origin() const;
   QRectF widgetRect(const QRectF& imageRect) const;
+  QRectF contentRect() const;
   View fittedView() const;
   QPointF clampCenter(const QPointF& center) const;
 
@@ -274,7 +291,8 @@ private:
   void updateBrushArea();
 
   void paintImage(QPainter& painter, const QRect& source) const;
-  void paintTiles(QPainter& painter, const QRect& pixels) const;
+  void paintTiles(QPainter& painter, const QRect& pixels, double opacity) const;
+  void paintFaceOutline(QPainter& painter) const;
   void paintGrid(QPainter& painter, const QRect& pixels, double opacity) const;
   void paintSelection(QPainter& painter) const;
   void paintBrush(QPainter& painter) const;

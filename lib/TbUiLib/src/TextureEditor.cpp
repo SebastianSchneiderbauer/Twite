@@ -866,6 +866,11 @@ void TextureEditor::createGui()
     &NewTextureForm::textureChanged,
     this,
     &TextureEditor::updateFormMessage);
+  connect(
+    m_newTextureForm,
+    &NewTextureForm::textureChanged,
+    this,
+    &TextureEditor::updateFaceOutline);
   connect(m_newTextureForm, &NewTextureForm::importOptionsChanged, this, [&]() {
     if (const auto options = m_newTextureForm->importOptions(); options && isImporting())
     {
@@ -965,7 +970,15 @@ void TextureEditor::connectObservers()
       followSelection(change);
       updateFormFaces();
       updateFormMessage();
+      updateFaceOutline();
     });
+  for (auto* notifier :
+       {&m_document.nodesWereAddedNotifier,
+        &m_document.nodesWereRemovedNotifier,
+        &m_document.nodesDidChangeNotifier})
+  {
+    m_notifierConnection += notifier->connect([&](const auto&) { updateFaceOutline(); });
+  }
 
   m_notifierConnection += m_paintSession.paintDocumentDidChangeNotifier.connect(
     [&](const auto& changedDocument, const auto& rect) {
@@ -1353,6 +1366,7 @@ void TextureEditor::updateContent()
   m_header->setEnabled(!isImporting());
   m_footer->setEnabled(!isImporting());
   updateLayerPanelOpen();
+  updateFaceOutline();
 }
 
 void TextureEditor::showMessage(const QString& message)
@@ -1544,6 +1558,50 @@ std::optional<mdl::BrushFaceHandle> TextureEditor::faceToFork() const
              && kdl::ci::str_is_equal(faces.front().face().materialName(), m_materialName)
            ? std::optional{faces.front()}
            : std::nullopt;
+}
+
+void TextureEditor::updateFaceOutline()
+{
+  const auto* document = paintDocument();
+  if (!document || !isVisible())
+  {
+    return;
+  }
+
+  const auto isForkingFace = m_newTexturePanel->isOpen()
+                             && m_newTextureForm->mode() == NewTextureForm::Mode::Copy
+                             && m_newTextureForm->copiesFace();
+  auto face = faceToFork();
+  if (!face)
+  {
+    const auto faces = mdl::facesWithMaterial(m_document.map(), m_materialName);
+    if (faces.size() == 1)
+    {
+      face = faces.front();
+    }
+  }
+
+  auto outline = QPolygonF{};
+  auto fits = true;
+  if (face)
+  {
+    mdl::faceTextureArea(face->face()) | kdl::transform([&](const auto& area) {
+      // The copy of the texture in which the face starts
+      const auto x = paint::wrapPosition(area.x, document->width());
+      const auto y = paint::wrapPosition(area.y, document->height());
+      fits = x + area.width <= document->width() && y + area.height <= document->height();
+      if (fits || isForkingFace)
+      {
+        for (const auto& vertex : mdl::faceTextureVertices(face->face()))
+        {
+          outline << QPointF{vertex.x() - area.x + x, vertex.y() - area.y + y};
+        }
+      }
+    }) | kdl::transform_error([](const auto&) {
+      // The form doesn't offer such a face either
+    });
+  }
+  m_canvas->setFaceOutline(outline, isForkingFace && !fits);
 }
 
 void TextureEditor::createTexture()

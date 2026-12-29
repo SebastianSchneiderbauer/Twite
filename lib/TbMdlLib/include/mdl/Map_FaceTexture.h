@@ -23,7 +23,10 @@
 
 #include "kd/reflection_decl.h"
 
+#include "vm/vec.h"
+
 #include <string>
+#include <vector>
 
 namespace tb::mdl
 {
@@ -46,6 +49,9 @@ struct FaceTextureArea
 
   kdl_reflect_decl(FaceTextureArea, x, y, width, height);
 };
+
+/** The corners of the face in pixels of the texture, which repeats endlessly. */
+std::vector<vm::vec2d> faceTextureVertices(const BrushFace& face);
 
 /** Returns an error if the part is too large to become a texture of its own. */
 Result<FaceTextureArea> faceTextureArea(const BrushFace& face);

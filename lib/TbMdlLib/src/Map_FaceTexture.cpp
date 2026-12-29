@@ -54,6 +54,16 @@ constexpr auto Tolerance = 0.01;
 
 kdl_reflect_impl(FaceTextureArea);
 
+std::vector<vm::vec2d> faceTextureVertices(const BrushFace& face)
+{
+  auto result = std::vector<vm::vec2d>{};
+  for (const auto& position : face.vertexPositions())
+  {
+    result.emplace_back(face.uvCoordSystem().uvCoords(position, vm::vec2f{1, 1}));
+  }
+  return result;
+}
+
 Result<FaceTextureArea> faceTextureArea(const BrushFace& face)
 {
   if (!face.uvAttributes().valid())
@@ -65,13 +75,12 @@ Result<FaceTextureArea> faceTextureArea(const BrushFace& face)
   auto minV = minU;
   auto maxU = std::numeric_limits<double>::lowest();
   auto maxV = maxU;
-  for (const auto& position : face.vertexPositions())
+  for (const auto& uv : faceTextureVertices(face))
   {
-    const auto uv = face.uvCoordSystem().uvCoords(position, vm::vec2f{1, 1});
-    minU = std::min(minU, double(uv.x()));
-    minV = std::min(minV, double(uv.y()));
-    maxU = std::max(maxU, double(uv.x()));
-    maxV = std::max(maxV, double(uv.y()));
+    minU = std::min(minU, uv.x());
+    minV = std::min(minV, uv.y());
+    maxU = std::max(maxU, uv.x());
+    maxV = std::max(maxV, uv.y());
   }
 
   const auto left = std::floor(minU + Tolerance);

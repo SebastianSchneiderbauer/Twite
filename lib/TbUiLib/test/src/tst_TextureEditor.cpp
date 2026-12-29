@@ -903,6 +903,16 @@ TEST_CASE("TextureEditor")
       auto* form = editor.findChild<NewTextureForm*>();
       editor.startFork();
       CHECK(form->copiesFace());
+      // The face shows more than the texture, so this includes copies of it
+      const auto& canvas = editor.canvas();
+      CHECK(canvas.faceOutline().size() == 4);
+      CHECK(canvas.faceOutline().boundingRect().size() == QSizeF{48, 80});
+
+      auto* partBox = editor.findChild<QComboBox*>("NewTextureForm_Part");
+      partBox->setCurrentIndex(0);
+      CHECK(canvas.faceOutline().isEmpty());
+      partBox->setCurrentIndex(1);
+      CHECK(!canvas.faceOutline().isEmpty());
       editor.findChild<QPushButton*>("NewTextureForm_Accept")->click();
 
       REQUIRE(editor.materialName() == "wall_2");
@@ -922,8 +932,14 @@ TEST_CASE("TextureEditor")
       }
       CHECK(redPixels == 48 / 8 * 80 / 4);
 
+      // Stays because no other face uses the texture
+      mdl::deselectAll(map);
+      CHECK(canvas.faceOutline().boundingRect() == QRectF{0, 0, 48, 80});
+
+      map.undoCommand();
       map.undoCommand();
       CHECK(mdl::facesWithMaterial(map, "wall_2").empty());
+      CHECK(canvas.faceOutline().isEmpty());
     }
 
     SECTION("creates a new texture")
