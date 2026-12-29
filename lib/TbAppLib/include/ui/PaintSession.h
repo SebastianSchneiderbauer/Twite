@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "base/Notifier.h"
 #include "base/NotifierConnection.h"
 #include "base/Result.h"
 #include "gl/ResourceId.h"
@@ -50,6 +51,15 @@ class MapDocument;
  */
 class PaintSession
 {
+public:
+  /**
+   * Notifies after a paint document was edited or loaded again. The rectangle must be
+   * flattened again; it's empty if the edit didn't change how the document looks. The
+   * size of a document can change when it's loaded again.
+   */
+  Notifier<const paint::PaintDocument&, const paint::PaintRect&>
+    paintDocumentDidChangeNotifier;
+
 private:
   struct Entry
   {
@@ -72,10 +82,16 @@ public:
 
   /**
    * Returns the paint document for the material with the given name. Creates it from the
-   * material's texture file if it doesn't exist yet. The pointer remains valid for the
-   * lifetime of this session.
+   * material's texture file if it doesn't exist yet. The pointer remains valid until
+   * the paint document is closed.
    */
   Result<const paint::PaintDocument*> open(const std::string& materialName);
+
+  /**
+   * Forgets the paint document for the given material, unless it has an undo history that
+   * would be lost.
+   */
+  void close(const std::string& materialName);
 
   /** Returns null if there is no paint document for the given material. */
   const paint::PaintDocument* document(const std::string& materialName) const;

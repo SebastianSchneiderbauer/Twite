@@ -232,6 +232,52 @@ TEST_CASE("PaintSession")
     }
   }
 
+  SECTION("close")
+  {
+    REQUIRE(session.open("wall").is_success());
+
+    SECTION("forgets a document without changes")
+    {
+      session.close("WALL");
+      CHECK(session.document("wall") == nullptr);
+    }
+
+    SECTION("keeps a document with an undo history")
+    {
+      session.edit("wall", paintPixel(2, 1, Red));
+      session.close("wall");
+      CHECK(session.document("wall") != nullptr);
+
+      session.edit("wall", undo);
+      session.close("wall");
+      CHECK(session.document("wall") != nullptr);
+    }
+  }
+
+  SECTION("paintDocumentDidChangeNotifier")
+  {
+    processResources();
+    const auto* paintDocument = session.open("wall") | kdl::value();
+
+    auto rects = std::vector<paint::PaintRect>{};
+    const auto connection =
+      NotifierConnection{session.paintDocumentDidChangeNotifier.connect(
+        [&](const auto& changedDocument, const auto& rect) {
+          CHECK(&changedDocument == paintDocument);
+          rects.push_back(rect);
+        })};
+
+    session.edit("wall", paintPixel(2, 1, Red));
+    CHECK(rects == std::vector{paint::PaintRect{2, 1, 1, 1}});
+
+    session.edit("wall", undo);
+    rects.clear();
+    env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+    mdl::reloadAssets(document->map());
+    processResources();
+    CHECK(rects == std::vector{paint::PaintRect{0, 0, 4, 4}});
+  }
+
   SECTION("edit")
   {
     SECTION("updates the texture and nothing else")

@@ -87,6 +87,17 @@ Result<const paint::PaintDocument*> PaintSession::open(const std::string& materi
          });
 }
 
+void PaintSession::close(const std::string& materialName)
+{
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  if (
+    it != m_entries.end() && !hasUnsavedChanges(it->second->document)
+    && !it->second->document.canRedo())
+  {
+    m_entries.erase(it);
+  }
+}
+
 const paint::PaintDocument* PaintSession::document(const std::string& materialName) const
 {
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
@@ -109,6 +120,7 @@ paint::PaintRect PaintSession::edit(
   auto& entry = *it->second;
   const auto rect = edit(entry.document);
   updateTexture(materialName, entry, rect);
+  paintDocumentDidChangeNotifier(entry.document, rect);
   return rect;
 }
 
@@ -168,6 +180,7 @@ void PaintSession::updateReplacedTextures()
     {
       loadPaintDocument(materialName) | kdl::transform([&](auto paintDocument) {
         entry->document = std::move(paintDocument);
+        paintDocumentDidChangeNotifier(entry->document, entry->document.bounds());
       }) | kdl::transform_error([&](const auto& e) {
         m_document.logger().error() << fmt::format(
           "Could not reload texture '{}' for painting: {}", materialName, e.msg);
