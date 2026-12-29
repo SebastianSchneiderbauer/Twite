@@ -445,6 +445,14 @@ TEST_CASE("PaintSession")
     CHECK(documentPixel(*paintDocument, 5, 2) == RgbaB{128, 128, 128, 255});
     CHECK(!session.isModified("base/blank"));
     CHECK(!paintDocument->canUndo());
+
+    auto image = paint::PaintImage{2, 1};
+    image.setPixel(1, 0, Red);
+    REQUIRE(session.create("base/image", std::move(image)).is_success());
+    const auto* imageDocument = session.open("base/image") | kdl::value();
+    CHECK(imageDocument->bounds() == paint::PaintRect{0, 0, 2, 1});
+    CHECK(documentPixel(*imageDocument, 1, 0) == Red);
+    CHECK(documentPixel(*imageDocument, 0, 0) == RgbaB{0, 0, 0, 0});
   }
 
   SECTION("layers")

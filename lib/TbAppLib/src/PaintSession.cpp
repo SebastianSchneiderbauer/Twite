@@ -292,7 +292,13 @@ Result<void> PaintSession::create(
     pixels[i] = 255;
   }
 
-  const auto document = paint::PaintDocument{paint::PaintImage{width, height, pixels}};
+  return create(materialName, paint::PaintImage{width, height, pixels});
+}
+
+Result<void> PaintSession::create(
+  const std::string& materialName, paint::PaintImage image)
+{
+  const auto document = paint::PaintDocument{std::move(image)};
   return saveNewTexture(materialName, document)
          | kdl::and_then([&]() { return loadNewMaterial(materialName); });
 }
