@@ -6,10 +6,10 @@ labels: ''
 assignees: ''
 ---
 ### System Information
-e.g. TrenchBroom V2.0.0-RC4 on Windows 10
+e.g. Twite v2026.3-RC1 on Windows 10
 
-You can obtain this information by launching TrenchBroom.  
-Clicking on the version in the "Welcome to TrenchBroom" window will put the
+You can obtain this information by launching Twite.  
+Clicking on the version in the "Welcome to Twite" window will put the
 version string in your clipboard.
 
 ### Expected Behavior
