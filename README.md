@@ -1,18 +1,20 @@
-# TrenchBroom
+# Twite
 
-[![TrenchBroom Icon](app/TrenchBroom/resources/graphics/images/AppIcon.png)](https://www.youtube.com/watch?v=shcAvnYp9ow)
+![Twite icon](app/TrenchBroom/resources/graphics/images/AppIcon.png)
 
-TrenchBroom is a modern cross-platform level editor for Quake-engine based games.
+**TrenchBroom with integrated texture editing.** Twite is a level editor for Quake-engine based games that will put a layered pixel art editor beside the map view, so that every brush stroke shows in the 3D view as it happens.
 
-- Trailer:   https://www.youtube.com/watch?v=shcAvnYp9ow
-- Website:   https://github.com/TrenchBroom/TrenchBroom
-- Discord:   https://discord.gg/WGf9uve
-- Mastodon:  https://mastodon.gamedev.place/@trenchbroom
-- Bluesky:   https://bsky.app/profile/trenchbroom.bsky.social
-- Video Tutorial Series:  https://www.youtube.com/playlist?list=PLgDKRPte5Y0AZ_K_PZbWbgBAEt5xf74aE
-- Manual:    https://trenchbroom.github.io/manual/latest
+Twite is in early development. The texture editor does not exist yet, see the [plan](docs/PLAN.md).
 
-## Features
+## Relation to TrenchBroom
+
+Twite is a modified version of [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom) by Kristian Duske and the TrenchBroom contributors. It was forked in December 2026 from commit `8a938d8`; the git history shows every change since. It is not affiliated with the TrenchBroom project, so please report Twite's bugs [here](https://github.com/SebastianSchneiderbauer/Twite/issues) and not there.
+
+Twite uses its own settings folder and can be installed beside TrenchBroom. Maps stay compatible with both. New maps use the Valve 220 format by default.
+
+The [TrenchBroom manual](https://trenchbroom.github.io/manual/latest) covers everything except texture editing.
+
+## Features from TrenchBroom
 * **General**
   - Full support for editing in 3D and in up to three 2D views
   - High performance renderer with support for huge maps
@@ -48,9 +50,9 @@ TrenchBroom is a modern cross-platform level editor for Quake-engine based games
   - More games can be supported with custom game configurations
 
 
-## Releases
+## License
 
-Binary builds are available from [releases](https://github.com/kduske/TrenchBroom/releases).
+GPLv3 or later, like TrenchBroom. See [LICENSE.txt](LICENSE.txt).
 
 ## Compiling
 
@@ -73,7 +75,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more information.
 - Quake icons by [Th3 ProphetMan](https://www.deviantart.com/th3-prophetman)
 - Hexen 2 icon by [thedoctor45](https://www.deviantart.com/thedoctor45)
 - [Source Sans Pro](https://fonts.google.com/specimen/Source+Sans+Pro) font
-
-## Changes
-
-See [releases](https://github.com/TrenchBroom/TrenchBroom/releases) for latest changes.
