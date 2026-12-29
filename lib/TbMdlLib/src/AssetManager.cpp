@@ -23,6 +23,7 @@
 #include "base/SimpleParserStatus.h"
 #include "fs/DiskIO.h"
 #include "fs/FileSystemMetadata.h"
+#include "fs/PathInfo.h"
 #include "gl/CreateResource.h"
 #include "gl/Material.h"
 #include "gl/ResourceManager.h"
@@ -43,11 +44,15 @@
 
 #include "kd/path_utils.h"
 #include "kd/result.h"
+#include "kd/string_compare.h"
 
 #include <fmt/format.h>
 #include <fmt/std.h>
 
 #include <algorithm>
+#include <optional>
+#include <ranges>
+#include <string_view>
 
 namespace tb::mdl
 {
@@ -97,6 +102,41 @@ bool isDefaultAsset(
 
   return std::ranges::any_of(environmentConfig.defaultAssetFolderPaths, isInAssetsOf)
          || (!gameConfig.path.empty() && isInAssetsOf(gameConfig.path.parent_path()));
+}
+
+bool isValidMaterialName(const std::string& materialName)
+{
+  // Map files and compilers separate names by spaces, and some characters cannot be used
+  // in file names on all systems
+  const auto isInvalid = [](const unsigned char c) {
+    return c <= ' ' || c == 127
+           || std::string_view{"\"\\:*?<>|"}.find(char(c)) != std::string_view::npos;
+  };
+  if (std::ranges::any_of(materialName, isInvalid))
+  {
+    return false;
+  }
+
+  // This also makes sure that the file ends up in the textures folder
+  return std::ranges::all_of(materialName | std::views::split('/'), [](const auto& part) {
+    const auto str = std::string{part.begin(), part.end()};
+    return !str.empty() && str.front() != '.' && str.back() != '.';
+  });
+}
+
+/** Returns the preferred extension that keeps all pixels and that the game can load. */
+std::optional<std::string> newTextureExtension(const MaterialConfig& materialConfig)
+{
+  for (const auto* extension : {".png", ".tga"})
+  {
+    if (std::ranges::any_of(materialConfig.extensions, [&](const auto& candidate) {
+          return kdl::path_to_lower(candidate) == extension;
+        }))
+    {
+      return extension;
+    }
+  }
+  return std::nullopt;
 }
 
 auto findEntityDefinitionFile(
@@ -149,6 +189,13 @@ void AssetManager::reload(const AssetConfig& config)
   }
 
   const auto& gameConfig = m_gameInfo.gameConfig;
+  m_newAssetFolderPath =
+    config.gamePath.empty()
+      ? std::filesystem::path{}
+      : fs::Disk::fixPath(
+          config.gamePath
+          / (config.searchPaths.empty() ? gameConfig.fileSystemConfig.searchPath : config.searchPaths.back()));
+
   m_gameFileSystem->initialize(
     m_environmentConfig,
     gameConfig,
@@ -269,6 +316,58 @@ Result<std::filesystem::path> AssetManager::textureFilePath(
              }
              return path;
            });
+}
+
+Result<std::filesystem::path> AssetManager::newTextureFilePath(
+  const std::string& materialName) const
+{
+  const auto& gameConfig = m_gameInfo.gameConfig;
+  const auto& materialConfig = gameConfig.materialConfig;
+
+  const auto extension = newTextureExtension(materialConfig);
+  if (!extension)
+  {
+    return Error{fmt::format(
+      "{} cannot load PNG or TGA files, so new textures cannot be used in its maps.",
+      gameConfig.name)};
+  }
+  if (materialName.empty())
+  {
+    return Error{"Enter a name for the texture."};
+  }
+  if (!isValidMaterialName(materialName))
+  {
+    return Error{
+      "The name cannot contain spaces, empty folder names or any of \" \\ : * ? < > |"};
+  }
+
+  const auto namePath = std::filesystem::path{materialName};
+  if (std::ranges::any_of(materialConfig.excludes, [&](const auto& pattern) {
+        return kdl::ci::str_matches_glob(namePath.filename().string(), pattern);
+      }))
+  {
+    return Error{fmt::format("{} hides textures with such a name.", gameConfig.name)};
+  }
+  if (materialManager().material(materialName))
+  {
+    return Error{fmt::format("There is already a texture named {}.", materialName)};
+  }
+
+  if (
+    m_newAssetFolderPath.empty()
+    || fs::Disk::pathInfo(m_newAssetFolderPath) != fs::PathInfo::Directory)
+  {
+    return Error{
+      fmt::format("Set the game path of {} in the preferences first.", gameConfig.name)};
+  }
+
+  const auto path = fs::Disk::fixPath(m_newAssetFolderPath / materialConfig.root)
+                    / kdl::path_add_extension(namePath, *extension);
+  if (fs::Disk::pathInfo(path) != fs::PathInfo::Unknown)
+  {
+    return Error{fmt::format("The file {} exists already.", path.filename().string())};
+  }
+  return path;
 }
 
 void AssetManager::loadEntityDefinitions(const AssetConfig& config)

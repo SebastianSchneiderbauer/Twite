@@ -211,6 +211,87 @@ TEST_CASE("AssetManager")
     }
   }
 
+  SECTION("newTextureFilePath")
+  {
+    auto& materialConfig = gameInfo.gameConfig.materialConfig;
+    auto config = AssetConfig{
+      .gamePath = env.dir(),
+      .searchPaths = {"mod"},
+      .wadSearchPaths = {env.dir()},
+      .wadPaths = {"test.wad"},
+      .entityDefinitionFile = std::nullopt,
+      .entityDefinitionSearchPaths = {},
+    };
+
+    const auto newPath = [&](const std::string& name) {
+      auto newAssetManager =
+        AssetManager{environmentConfig, gameInfo, *taskManager, resourceManager, logger};
+      newAssetManager.reload(config);
+      return newAssetManager.newTextureFilePath(name);
+    };
+
+    SECTION("uses the last mod, or the game path if there is no mod")
+    {
+      CHECK(
+        (newPath("base/new") | kdl::value()) == env.dir() / "mod/textures/base/new.png");
+
+      config.searchPaths = {};
+      CHECK(
+        std::filesystem::weakly_canonical(newPath("{new") | kdl::value())
+        == std::filesystem::weakly_canonical(env.dir() / "textures/{new.png"));
+    }
+
+    SECTION("uses TGA if the game cannot load PNG")
+    {
+      materialConfig.extensions = {".tga", ".D"};
+      CHECK((newPath("new") | kdl::value()) == env.dir() / "mod/textures/new.tga");
+
+      materialConfig.extensions = {".D"};
+      CHECK(newPath("new").is_error());
+    }
+
+    SECTION("refuses invalid names")
+    {
+      const auto name = GENERATE(
+        "",
+        "a b",
+        "a\"b",
+        "a\\b",
+        "a:b",
+        "/new",
+        "new/",
+        "a//b",
+        "..",
+        "../new",
+        "a/../b",
+        ".new",
+        "new.");
+      CAPTURE(name);
+      CHECK(newPath(name).is_error());
+    }
+
+    SECTION("refuses names that are in use")
+    {
+      CHECK(newPath("GAME").is_error());
+      CHECK(newPath("added").is_error());
+
+      env.createDirectory("mod/textures/file.png");
+      CHECK(newPath("file").is_error());
+    }
+
+    SECTION("refuses names that would be hidden")
+    {
+      materialConfig.excludes = {"*_glow"};
+      CHECK(newPath("base/new_glow").is_error());
+    }
+
+    SECTION("needs a game path")
+    {
+      config.gamePath.clear();
+      CHECK(newPath("new").is_error());
+    }
+  }
+
   SECTION("textureFilePath")
   {
     // The shader's image has another name than the material

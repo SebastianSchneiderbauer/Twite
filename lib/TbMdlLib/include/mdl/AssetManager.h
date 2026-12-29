@@ -85,6 +85,10 @@ private:
   Logger& m_logger;
 
   std::unique_ptr<GameFileSystem> m_gameFileSystem;
+
+  // The folder that new assets are saved to, or empty if the game path isn't set
+  std::filesystem::path m_newAssetFolderPath;
+
   std::shared_ptr<const GameAssetSources> m_assetSources;
 
   std::unique_ptr<EntityDefinitionManager> m_entityDefinitionManager;
@@ -136,6 +140,15 @@ public:
    * that come with the editor or a game configuration.
    */
   Result<std::filesystem::path> textureFilePath(const std::string& materialName) const;
+
+  /**
+   * Returns where to save the texture of a new material with the given name so that the
+   * game finds it, that is, in the last enabled mod, or in the game's own folder if there
+   * is none. The format is PNG if the game can load that, and TGA otherwise.
+   *
+   * Fails with a message for the user if there cannot be a new material with that name.
+   */
+  Result<std::filesystem::path> newTextureFilePath(const std::string& materialName) const;
 
 private:
   void loadEntityDefinitions(const AssetConfig& config);
