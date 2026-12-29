@@ -13,7 +13,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # We only ever save from master builds, and restores always want the newest
+    # We only ever save from main builds, and restores always want the newest
     # cache for this key, so there is no reason to keep older generations around
     # racking up storage against the repository's total cache quota.
     - name: Delete previous ccache generations
