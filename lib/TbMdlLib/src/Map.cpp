@@ -901,8 +901,7 @@ Result<void> Map::saveTo(const std::filesystem::path& path) const
 
   m_logger.info() << "Saving document to " << path;
 
-  const auto generator =
-    fmt::format("Twite {} (Build {})", VERSION_STR, BUILD_ID_STR);
+  const auto generator = fmt::format("Twite {} (Build {})", VERSION_STR, BUILD_ID_STR);
 
   kdl::with_ostream(path, [&](auto& stream) {
     writeMapHeader(

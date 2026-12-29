@@ -346,8 +346,7 @@ QString singleInstanceKey()
 #endif
 
   return singleinstance::makeKey(
-    u"Twite",
-    {canonicalAppPath, SystemPaths::isPortable() ? "portable" : "regular"});
+    u"Twite", {canonicalAppPath, SystemPaths::isPortable() ? "portable" : "regular"});
 }
 
 QStringList toAbsolutePaths(const QStringList& fileNames)

@@ -232,8 +232,7 @@ AppController::AppController(
   , m_welcomeWindow{std::make_unique<WelcomeWindow>(*this)}
   , m_aboutDialog{std::make_unique<AboutDialog>(*this)}
   , m_manualRedirectFile{new QTemporaryFile{
-      pathAsQString(SystemPaths::tempDirectory() / "Twite-redirect-XXXXXX.html"),
-      this}}
+      pathAsQString(SystemPaths::tempDirectory() / "Twite-redirect-XXXXXX.html"), this}}
 {
   using namespace std::chrono_literals;
 
@@ -355,8 +354,7 @@ bool AppController::newDocument()
              return true;
            })
          | kdl::transform_error([&](const auto& e) {
-             QMessageBox::critical(
-               nullptr, "Twite", e.msg.c_str(), QMessageBox::Ok);
+             QMessageBox::critical(nullptr, "Twite", e.msg.c_str(), QMessageBox::Ok);
              return false;
            })
          | kdl::value();
@@ -416,8 +414,7 @@ bool AppController::openDocument(const std::filesystem::path& path)
                       });
            })
          | kdl::transform_error([&](const auto& e) {
-             QMessageBox::critical(
-               nullptr, "Twite", e.msg.c_str(), QMessageBox::Ok);
+             QMessageBox::critical(nullptr, "Twite", e.msg.c_str(), QMessageBox::Ok);
              return false;
            })
          | kdl::value();

@@ -410,8 +410,8 @@ void QPreferenceStoreDelegate::showErrorAndDisableFileReadWrite(
       .arg(suggestion);
 
   QTimer::singleShot(0, [=] {
-    auto dialog = QMessageBox(
-      QMessageBox::Icon::Critical, tr("Twite"), message, QMessageBox::Ok);
+    auto dialog =
+      QMessageBox(QMessageBox::Icon::Critical, tr("Twite"), message, QMessageBox::Ok);
     dialog.exec();
   });
 }

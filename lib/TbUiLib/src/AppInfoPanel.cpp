@@ -104,8 +104,7 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
 
 void AppInfoPanel::versionInfoClicked()
 {
-  const auto str =
-    tr("Twite %1 Build %2").arg(getBuildVersion()).arg(getBuildIdStr());
+  const auto str = tr("Twite %1 Build %2").arg(getBuildVersion()).arg(getBuildIdStr());
 
   QApplication::clipboard()->setText(str);
 }
