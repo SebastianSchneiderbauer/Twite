@@ -112,7 +112,7 @@ The paint engine does not know where a texture is stored. Each format is a separ
 
 ## Open source projects to build on
 
-**Use LibreSprite’s `doc` and `render` modules as the paint engine, and write the interface fresh in Qt.** LibreSprite as a whole is GPLv2 only, which a GPLv3 fork cannot absorb. But every source file in those two modules carries an MIT header: about 18,000 lines, inherited from Aseprite before its license change. They cover layers, palettes, blending, flood fill, line and shape drawing, pixel-art rotation, colour matching and dithering.
+**Use the image core of LibreSprite’s `doc` module as the paint engine, and write the layer model and the interface fresh.** LibreSprite as a whole is GPLv2 only, which a GPLv3 fork cannot absorb. But every source file in `doc` and `render` carries an MIT header: about 18,000 lines, inherited from Aseprite before its license change. One file they include does not, see the notes on the vendored code. They cover layers, palettes, blending, flood fill, line and shape drawing, pixel-art rotation, colour matching and dithering.
 
 This was tested, not just read. The two modules and their helpers were compiled outside LibreSprite with a small hand-written config header. A test program then blended two layers correctly and converted the result to a 256-colour palette. Flattening a 64×64 texture took about 0.02 ms.
 
@@ -153,7 +153,7 @@ The live preview comes before the drawing tools, because it is the riskiest part
 
 ## Hand-off to Claude Code
 
-Milestones 1 and 2 are broken down below and ready to start. Plan each later milestone in the repository when it is reached, because the code will have changed by then.
+Milestones 1 to 3 are broken down below. Plan each later milestone in the repository when it is reached, because the code will have changed by then.
 
 ### Repository setup
 
@@ -206,16 +206,29 @@ Save this plan in the repository as `docs/PLAN.md`.
 
 Checked on macOS on 29 December 2026 with a Half-Life WAD. Four scribbles were uploaded at the next 20 ms timer tick (11 to 19 ms), and all views had started repainting 13 to 21 ms after the action, without a geometry callback in `MapRenderer`. The 2D views redraw too, but they draw brushes as wireframes and never show textures. Compressed textures (DXT, from DDS files) cannot take patches yet.
 
-### Notes for milestone 3
+### Milestone 3: editor pane
 
-The paint engine test used LibreSprite commit `a5a7ca8`. Vendor `src/doc`, `src/render`, `src/gfx`, `src/fixmath` and the needed parts of `src/base`, plus its `observable` library. What the test build needed:
+The paint engine comes first and has no user interface, so it can be tested on its own.
 
-- a hand-written `base/config.h` in place of the CMake-generated one
-- the pixman and zlib libraries
-- an extra `#include <cmath>` for `resize_image.cpp`
-- leaving out `conversion_she.cpp`, which belongs to LibreSprite’s own window system
+- [ ] **Vendor the image core.** Copy the needed files of LibreSprite's `doc`, `gfx` and `base` into `lib/TbPaintLib/vendor/libresprite`, with their license files, the source commit and a list of local changes. Build them as a separate target that only `TbPaintLib` links.
+- [ ] **`TbPaintLib` images.** Wrap an RGBA image with pixel access, line, rectangle and flood fill. Every drawing call returns the rectangle it changed. No public header includes a LibreSprite header.
+- [ ] **Paint document.** Hold an ordered list of layers with name, visibility and opacity, and flatten any rectangle of them.
+- [ ] **Undo.** Record the changed rectangle of a stroke, not the whole image. One drag is one undo step.
+- [ ] **Connect to the live path.** Turn a flattened rectangle into one `TexturePatch` per mip level, in the format of the texture. Refuse compressed textures with a clear message.
+- [ ] **Paint session.** Load an existing texture into a paint document, refer to it by material name, and reapply unsaved pixels after an asset reload.
+- [ ] **Editor pane.** Add a third widget to the splitter in `MapWindow`, with a `QPainter` canvas, zoom and pixel grid. Save its size like the others.
+- [ ] **Tools.** Pencil, eraser, eyedropper and fill, plus a palette panel.
+- [ ] **Undo focus.** The focused pane decides whether undo and redo act on the map or on the texture.
+- [ ] **Proof.** Drag the pencil and watch the wall change during the stroke, then reload the assets and check that the unsaved strokes are still there.
 
-A thin `TbPaintLib` should wrap this code, so no other library includes LibreSprite headers directly.
+### Notes on the vendored code
+
+The source is LibreSprite commit `a5a7ca8`. An early test build used all of `doc` and `render`. Milestone 3 vendors much less, for two reasons:
+
+- **Not everything is MIT.** `doc/object.h` includes `base/with_handle.h`, which is GPLv2 only, and so is `base/safe_ptr.h`. Neither may be copied, so `object.h` is patched to do without. `config.h` is GPLv2 only too and is replaced by a file of our own. `fixmath` states no license, only that it is based on Allegro, so rotation stays out until that is cleared up.
+- **Most of it is not needed.** LibreSprite's sprites, cels, frames, documents and `render` module bring in animation, `pixman`, zlib and file system code. A flat list of layers over the same blend functions does the job.
+
+Milestone 5 needs colour quantization and dithering. Those are in `render/quantization.cpp` and `render/ordered_dither.h`, and can be added then. Check the license header of every added file, not just its folder.
 
 ## Risks
 
