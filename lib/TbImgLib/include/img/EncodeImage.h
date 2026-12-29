@@ -28,6 +28,9 @@
 namespace tb::img
 {
 
+/** Whether images can be encoded in the format that belongs to the given extension. */
+bool canEncodeImage(const std::filesystem::path& extension);
+
 /**
  * Encodes an image in the format that belongs to the given file extension. Only formats
  * that keep all pixels as they are can be encoded, that is, PNG and TGA.

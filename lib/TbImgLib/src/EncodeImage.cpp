@@ -57,6 +57,11 @@ bool isOpaque(const Image& image)
 
 } // namespace
 
+bool canEncodeImage(const std::filesystem::path& extension)
+{
+  return findFormat(extension) != FIF_UNKNOWN;
+}
+
 Result<std::string> encodeImage(
   const Image& image, const std::filesystem::path& extension)
 {

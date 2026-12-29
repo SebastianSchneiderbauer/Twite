@@ -364,6 +364,74 @@ TEST_CASE("PaintSession")
     }
   }
 
+  SECTION("save")
+  {
+    const auto redo = [](paint::PaintDocument& paintDocument) {
+      return paintDocument.redo();
+    };
+
+    processResources();
+    REQUIRE(session.open("wall").is_success());
+    CHECK(session.checkSavable("wall").is_success());
+    session.edit("wall", paintPixel(2, 1, Red));
+    CHECK(session.modifiedMaterials() == std::vector<std::string>{"wall"});
+
+    SECTION("writes the pixels and keeps the undo history")
+    {
+      REQUIRE(session.save("WALL").is_success());
+      CHECK(!session.isModified("wall"));
+      CHECK(session.modifiedMaterials().empty());
+      CHECK(!session.fileWasChanged("wall"));
+      CHECK(env.loadFile("textures/wall.tga.bak") == makeTga(8, 4, Blue));
+
+      const auto* paintDocument = session.document("wall");
+      session.close("wall");
+      REQUIRE(session.document("wall") == paintDocument);
+
+      const auto oldId = wall().textureResource().id();
+      mdl::reloadAssets(document->map());
+      processResources();
+      REQUIRE(!(wall().textureResource().id() == oldId));
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+
+      session.edit("wall", undo);
+      processResources();
+      CHECK(session.isModified("wall"));
+      CHECK(textures.pixel(wall(), 2, 1) == Blue);
+
+      session.edit("wall", redo);
+      CHECK(!session.isModified("wall"));
+
+      // another session reads what was saved
+      auto otherSession = PaintSession{*document};
+      const auto* otherDocument = otherSession.open("wall") | kdl::value();
+      CHECK(documentPixel(*otherDocument, 2, 1) == Red);
+      CHECK(documentPixel(*otherDocument, 3, 1) == Blue);
+    }
+
+    SECTION("notices if the file was changed")
+    {
+      CHECK(!session.fileWasChanged("wall"));
+      env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+      CHECK(session.fileWasChanged("wall"));
+
+      // reloading keeps the unsaved changes, so the conflict remains
+      mdl::reloadAssets(document->map());
+      processResources();
+      CHECK(session.fileWasChanged("wall"));
+
+      REQUIRE(session.save("wall").is_success());
+      CHECK(!session.fileWasChanged("wall"));
+    }
+
+    SECTION("stays modified if saving fails")
+    {
+      std::filesystem::remove(env.dir() / "textures/wall.tga");
+      CHECK(session.save("wall").is_error());
+      CHECK(session.isModified("wall"));
+    }
+  }
+
   SECTION("reloading the assets")
   {
     processResources();

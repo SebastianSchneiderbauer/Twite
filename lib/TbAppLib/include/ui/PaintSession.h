@@ -22,6 +22,7 @@
 #include "base/Notifier.h"
 #include "base/NotifierConnection.h"
 #include "base/Result.h"
+#include "fs/FileStamp.h"
 #include "gl/ResourceId.h"
 #include "paint/PaintDocument.h"
 #include "paint/PaintRect.h"
@@ -31,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace tb::gl
 {
@@ -47,7 +49,9 @@ class MapDocument;
  *
  * Paint documents belong to the name of a material, not to its texture, because
  * reloading the assets can replace the texture. When that happens, unsaved changes are
- * applied to the new texture. Paint documents without changes are loaded again instead.
+ * applied to the new texture. Paint documents without changes are loaded again instead,
+ * unless the texture file still has the same pixels, so that saving keeps the undo
+ * history.
  */
 class PaintSession
 {
@@ -67,6 +71,10 @@ private:
 
     // The texture that shows the pixels of the document, if any
     std::optional<gl::ResourceId> textureResourceId;
+
+    // The state of the texture file when it was loaded or saved, if it's a file on the
+    // disk
+    std::optional<fs::DiskFileStamp> fileStamp;
   };
 
   MapDocument& m_document;
@@ -96,7 +104,7 @@ public:
   /** Returns null if there is no paint document for the given material. */
   const paint::PaintDocument* document(const std::string& materialName) const;
 
-  /** Whether the paint document of the given material has changes that can be undone. */
+  /** Whether the paint document of the given material has unsaved changes. */
   bool isModified(const std::string& materialName) const;
 
   /**
@@ -108,8 +116,30 @@ public:
     const std::string& materialName,
     const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
 
+  /** The names of all materials whose paint documents have unsaved changes, sorted. */
+  std::vector<std::string> modifiedMaterials() const;
+
+  /** Returns an error that says why if the texture of the given material can't be saved.
+   */
+  Result<void> checkSavable(const std::string& materialName) const;
+
+  /**
+   * Whether the texture file of the given material was changed by someone else since it
+   * was loaded or saved. Saving would discard these changes.
+   */
+  bool fileWasChanged(const std::string& materialName) const;
+
+  /**
+   * Writes the paint document of the given material to its texture file, see
+   * mdl::saveTexture. The paint document must have been opened, and there must not be an
+   * active stroke.
+   */
+  Result<void> save(const std::string& materialName);
+
 private:
   Result<paint::PaintDocument> loadPaintDocument(const std::string& materialName) const;
+
+  std::optional<fs::DiskFileStamp> fileStamp(const std::string& materialName) const;
 
   void updateTexture(
     const std::string& materialName, Entry& entry, const paint::PaintRect& rect);

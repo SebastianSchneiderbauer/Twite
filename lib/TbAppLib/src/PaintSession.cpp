@@ -20,12 +20,16 @@
 #include "ui/PaintSession.h"
 
 #include "base/Logger.h"
+#include "fs/DiskIO.h"
 #include "gl/Material.h"
 #include "gl/Texture.h"
 #include "gl/TextureResource.h"
+#include "img/EncodeImage.h"
+#include "img/Image.h"
 #include "mdl/AssetManager.h"
 #include "mdl/Map.h"
 #include "mdl/MaterialManager.h"
+#include "mdl/SaveTexture.h"
 #include "ui/MapDocument.h"
 #include "ui/PaintTexture.h"
 
@@ -42,9 +46,10 @@ namespace tb::ui
 namespace
 {
 
-bool hasUnsavedChanges(const paint::PaintDocument& document)
+bool haveSamePixels(const paint::PaintDocument& lhs, const paint::PaintDocument& rhs)
 {
-  return document.canUndo() || document.strokeActive();
+  return lhs.bounds() == rhs.bounds()
+         && lhs.flatten(lhs.bounds()) == rhs.flatten(rhs.bounds());
 }
 
 bool canShow(const gl::Texture& texture, const paint::PaintDocument& document)
@@ -99,6 +104,8 @@ Result<const paint::PaintDocument*> PaintSession::open(const std::string& materi
     return existingDocument;
   }
 
+  // Taken first so that a change while loading isn't missed
+  auto stamp = fileStamp(materialName);
   return loadPaintDocument(materialName) | kdl::transform([&](auto paintDocument) {
            const auto* material =
              m_document.map().assetManager().materialManager().material(materialName);
@@ -107,7 +114,9 @@ Result<const paint::PaintDocument*> PaintSession::open(const std::string& materi
            const auto [it, inserted] = m_entries.emplace(
              kdl::str_to_lower(materialName),
              std::make_unique<Entry>(
-               std::move(paintDocument), material->textureResource().id()));
+               std::move(paintDocument),
+               material->textureResource().id(),
+               std::move(stamp)));
            return static_cast<const paint::PaintDocument*>(&it->second->document);
          });
 }
@@ -116,8 +125,8 @@ void PaintSession::close(const std::string& materialName)
 {
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
   if (
-    it != m_entries.end() && !hasUnsavedChanges(it->second->document)
-    && !it->second->document.canRedo())
+    it != m_entries.end() && !it->second->document.isModified()
+    && !it->second->document.canUndo() && !it->second->document.canRedo())
   {
     m_entries.erase(it);
   }
@@ -132,7 +141,74 @@ const paint::PaintDocument* PaintSession::document(const std::string& materialNa
 bool PaintSession::isModified(const std::string& materialName) const
 {
   const auto* paintDocument = document(materialName);
-  return paintDocument && hasUnsavedChanges(*paintDocument);
+  return paintDocument && paintDocument->isModified();
+}
+
+std::vector<std::string> PaintSession::modifiedMaterials() const
+{
+  auto result = std::vector<std::string>{};
+  for (const auto& [key, entry] : m_entries)
+  {
+    if (entry->document.isModified())
+    {
+      const auto* material =
+        m_document.map().assetManager().materialManager().material(key);
+      result.push_back(material ? material->name() : key);
+    }
+  }
+  std::ranges::sort(result);
+  return result;
+}
+
+Result<void> PaintSession::checkSavable(const std::string& materialName) const
+{
+  return m_document.map().assetManager().textureFilePath(materialName)
+         | kdl::and_then([](const auto& path) -> Result<void> {
+             if (!img::canEncodeImage(path.extension()))
+             {
+               return Error{
+                 fmt::format("Textures cannot be saved as {} files", path.extension())};
+             }
+             return kdl::void_success;
+           });
+}
+
+bool PaintSession::fileWasChanged(const std::string& materialName) const
+{
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  contract_pre(it != m_entries.end());
+
+  const auto stamp = fileStamp(materialName);
+  return stamp && stamp != it->second->fileStamp;
+}
+
+Result<void> PaintSession::save(const std::string& materialName)
+{
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  contract_pre(it != m_entries.end());
+
+  auto& entry = *it->second;
+  auto& paintDocument = entry.document;
+  contract_pre(!paintDocument.strokeActive());
+
+  return checkSavable(materialName) | kdl::and_then([&]() {
+           return m_document.map().assetManager().textureFilePath(materialName);
+         })
+         | kdl::and_then([&](const auto& path) {
+             return mdl::saveTexture(
+               path,
+               img::Image{
+                 size_t(paintDocument.width()),
+                 size_t(paintDocument.height()),
+                 paintDocument.flatten(paintDocument.bounds()),
+                 alphaDomain(paintDocument, paintDocument.bounds())});
+           })
+         | kdl::transform([&]() {
+             // The map views show these pixels already, so nothing has to be reloaded
+             entry.fileStamp = fileStamp(materialName);
+             paintDocument.markAsSaved();
+             paintDocumentDidChangeNotifier(paintDocument, paint::PaintRect{});
+           });
 }
 
 paint::PaintRect PaintSession::edit(
@@ -156,6 +232,14 @@ Result<paint::PaintDocument> PaintSession::loadPaintDocument(
          | kdl::and_then([](const auto& texture) { return makePaintImage(texture); })
          | kdl::transform(
            [](auto image) { return paint::PaintDocument{std::move(image)}; });
+}
+
+std::optional<fs::DiskFileStamp> PaintSession::fileStamp(
+  const std::string& materialName) const
+{
+  return m_document.map().assetManager().textureFilePath(materialName)
+         | kdl::transform([](const auto& path) { return fs::Disk::fileStamp(path); })
+         | kdl::value_or(std::optional<fs::DiskFileStamp>{});
 }
 
 void PaintSession::updateTexture(
@@ -200,9 +284,16 @@ void PaintSession::updateReplacedTextures()
     }
 
     entry->textureResourceId = material->textureResource().id();
-    if (!hasUnsavedChanges(entry->document))
+    if (!entry->document.isModified())
     {
+      auto stamp = fileStamp(materialName);
       loadPaintDocument(materialName) | kdl::transform([&](auto paintDocument) {
+        entry->fileStamp = std::move(stamp);
+        if (haveSamePixels(paintDocument, entry->document))
+        {
+          return;
+        }
+
         entry->document = std::move(paintDocument);
         paintDocumentDidChangeNotifier(entry->document, entry->document.bounds());
       }) | kdl::transform_error([&](const auto& e) {

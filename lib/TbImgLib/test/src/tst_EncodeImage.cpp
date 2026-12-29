@@ -61,6 +61,8 @@ TEST_CASE("encodeImage")
     const auto opaque = GENERATE(true, false);
     CAPTURE(extension, opaque);
 
+    CHECK(canEncodeImage(extension));
+
     // The rows of a 24 bit image with an odd width are padded in memory
     const auto image = makeImage(5, 3, opaque);
     const auto decoded =
@@ -75,6 +77,7 @@ TEST_CASE("encodeImage")
   {
     const auto extension = GENERATE(".jpg", ".wal", "");
     CAPTURE(extension);
+    CHECK(!canEncodeImage(extension));
     CHECK(encodeImage(makeImage(2, 2, true), extension).is_error());
   }
 
