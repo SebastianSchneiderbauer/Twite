@@ -2,6 +2,7 @@ add_executable(TbPaintLibTest)
 EMBED_UTF8_MANIFEST(TbPaintLibTest)
 
 target_sources(TbPaintLibTest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ImportImage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintDocument.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintImage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintPalette.cpp
