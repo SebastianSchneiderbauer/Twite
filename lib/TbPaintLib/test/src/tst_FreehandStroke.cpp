@@ -133,4 +133,64 @@ TEST_CASE("FreehandStroke")
   }
 }
 
+TEST_CASE("brushRows")
+{
+  using Rows = std::vector<PaintRect>;
+  CHECK(brushRows(1) == Rows{{0, 0, 1, 1}});
+  CHECK(brushRows(2) == Rows{{-1, -1, 2, 1}, {-1, 0, 2, 1}});
+  CHECK(brushRows(3) == Rows{{-1, -1, 3, 1}, {-1, 0, 3, 1}, {-1, 1, 3, 1}});
+  CHECK(
+    brushRows(4) == Rows{{-1, -2, 2, 1}, {-2, -1, 4, 1}, {-2, 0, 4, 1}, {-1, 1, 2, 1}});
+  CHECK(brushRows(Brush::MaxSize).size() == size_t(Brush::MaxSize));
+}
+
+TEST_CASE("FreehandStroke with a brush")
+{
+  auto document = PaintDocument{PaintImage{5, 3}};
+  const auto stroke = [&](
+                        const RgbaB& color,
+                        const Brush& brush,
+                        const std::vector<std::pair<int, int>>& pixels) {
+    document.beginStroke(0);
+    auto freehandStroke = FreehandStroke{color, {}, true, brush};
+    auto changed = PaintRect{};
+    for (const auto& [x, y] : pixels)
+    {
+      changed = merge(changed, freehandStroke.lineTo(document, x, y));
+    }
+    document.endStroke();
+    return changed;
+  };
+
+  SECTION("draws a thick line")
+  {
+    CHECK(stroke(Red, {2, 100}, {{1, 1}, {3, 1}}) == PaintRect{0, 0, 4, 2});
+    CHECK(shape(document) == Shape{"rrrr.", "rrrr.", "....."});
+  }
+
+  SECTION("stops at the edges")
+  {
+    CHECK(stroke(Red, {3, 100}, {{0, 0}}) == PaintRect{0, 0, 2, 2});
+    CHECK(stroke(Red, {3, 100}, {{-10, 0}}).empty());
+  }
+
+  SECTION("blends each pixel once")
+  {
+    stroke(Red, {3, 100}, {{1, 1}});
+    stroke(Blue, {1, 50}, {{0, 1}, {4, 1}, {0, 1}});
+    const auto& image = document.layers().front().image();
+    CHECK(image.pixel(0, 1) == RgbaB{128, 0, 128, 255});
+    CHECK(image.pixel(1, 1) == RgbaB{128, 0, 128, 255});
+    CHECK(image.pixel(4, 1) == RgbaB{0, 0, 255, 128});
+  }
+
+  SECTION("erases partly")
+  {
+    stroke(Red, {3, 100}, {{1, 1}});
+    stroke(Clear, {1, 25}, {{1, 1}});
+    const auto& image = document.layers().front().image();
+    CHECK(image.pixel(1, 1) == RgbaB{255, 0, 0, 191});
+  }
+}
+
 } // namespace tb::paint

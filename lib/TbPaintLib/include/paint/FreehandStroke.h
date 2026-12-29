@@ -23,19 +23,41 @@
 #include "paint/PaintImage.h"
 #include "paint/PaintRect.h"
 
+#include <cstdint>
 #include <optional>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace tb::paint
 {
 class PaintDocument;
 
+/** The tip with which lines are drawn. */
+struct Brush
+{
+  static constexpr int MaxSize = 64;
+
+  /** The diameter of the round tip in pixels. */
+  int size = 1;
+
+  /** In percent. Going over the same pixel again in one stroke doesn't add to it. */
+  int opacity = 100;
+
+  bool operator==(const Brush& other) const = default;
+};
+
+/**
+ * The rows of pixels that a brush of the given size covers when the pointer is at pixel
+ * 0, 0.
+ */
+std::vector<PaintRect> brushRows(int size);
+
 /**
  * Draws a line that follows the pointer.
  *
  * A pointer that moves diagonally often goes through a corner, which makes the line look
- * thicker there. A pixel-perfect stroke takes out the pixel in such a corner again.
+ * thicker there. A pixel-perfect stroke takes out the pixel in such a corner again. This
+ * only makes a difference if the brush is one pixel large.
  */
 class FreehandStroke
 {
@@ -43,16 +65,19 @@ private:
   RgbaB m_color;
   StrokeOptions m_options;
   bool m_pixelPerfect;
+  Brush m_brush;
+  std::vector<PaintRect> m_brushRows;
 
   // The last two pixels of the line
   std::optional<std::pair<int, int>> m_previous;
   std::optional<std::pair<int, int>> m_last;
 
-  // How often the line went through each pixel, so that crossings keep their pixel
-  std::unordered_map<int, int> m_visits;
+  // How often the line went through each pixel, so that crossings keep their pixel, and
+  // no pixel is blended twice
+  std::vector<uint16_t> m_visits;
 
 public:
-  FreehandStroke(RgbaB color, StrokeOptions options, bool pixelPerfect);
+  FreehandStroke(RgbaB color, StrokeOptions options, bool pixelPerfect, Brush brush = {});
 
   /**
    * Continues the line to the given pixel, or starts it there. The document must have an

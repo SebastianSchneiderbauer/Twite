@@ -196,6 +196,92 @@ TEST_CASE("PaintSelection")
     CHECK(shape(document) == Shape{"r....", "brbbb", "....."});
   }
 
+  SECTION("stretches")
+  {
+    const auto reshape = [&](const SelectionShape& newShape) {
+      document.beginStroke(0);
+      selection.reshape(document, newShape, false);
+      selection.finishMove(document.endStroke());
+    };
+
+    selection.select({1, 0, 2, 1});
+    reshape(SelectionShape{PaintRect{1, 0, 4, 1}});
+    CHECK(shape(document) == Shape{"rrr..", "bbbbb", "....."});
+
+    SECTION("without losing pixels")
+    {
+      reshape(SelectionShape{PaintRect{1, 0, 1, 1}});
+      reshape(SelectionShape{PaintRect{1, 0, 2, 1}});
+      CHECK(shape(document) == Shape{"rr...", "bbbbb", "....."});
+    }
+
+    SECTION("and can be undone")
+    {
+      document.undo();
+      CHECK(selection.undoMove());
+      CHECK(selection.rect() == PaintRect{1, 0, 2, 1});
+      CHECK(shape(document) == Shape{"rr...", "bbbbb", "....."});
+    }
+
+    SECTION("but never to nothing")
+    {
+      reshape(SelectionShape{PaintRect{1, 0, 0, 0}});
+      CHECK(selection.rect().width == 1);
+    }
+  }
+
+  SECTION("rotates")
+  {
+    const auto turn = [&](const bool clockwise) {
+      document.beginStroke(0);
+      selection.turn(document, clockwise, false);
+      selection.finishMove(document.endStroke());
+    };
+
+    selection.select({1, 0, 3, 2});
+    const auto before = shape(document);
+    turn(true);
+    CHECK(selection.rect() == PaintRect{1, -1, 2, 3});
+    turn(true);
+    CHECK(shape(document) == Shape{"rbbb.", "b..rb", "....."});
+    CHECK(selection.rect() == PaintRect{1, 0, 3, 2});
+    turn(false);
+    turn(false);
+    CHECK(shape(document) == before);
+  }
+
+  SECTION("rotates by any angle")
+  {
+    selection.select({0, 0, 3, 3});
+    auto newShape = selection.shape();
+    newShape.angle = 90.0;
+    document.beginStroke(0);
+    selection.reshape(document, newShape, false);
+    selection.finishMove(document.endStroke());
+    CHECK(selection.rect() == PaintRect{0, 0, 3, 3});
+    CHECK(shape(document) == Shape{".br..", ".brbb", ".b..."});
+
+    newShape.angle = 45.0;
+    CHECK(newShape.bounds() == PaintRect{-1, -1, 5, 5});
+    CHECK(newShape.contains(1, 1));
+    CHECK(newShape.contains(-1, 1));
+    CHECK(!newShape.contains(-1, -1));
+  }
+
+  SECTION("flips")
+  {
+    selection.select({1, 0, 3, 2});
+    document.beginStroke(0);
+    selection.flip(document, true, false);
+    selection.finishMove(document.endStroke());
+    CHECK(shape(document) == Shape{"r..r.", "bbbbb", "....."});
+
+    document.beginStroke(0);
+    selection.flip(document, false, false);
+    selection.finishMove(document.endStroke());
+    CHECK(shape(document) == Shape{"rbbb.", "b..rb", "....."});
+  }
+
   SECTION("erases")
   {
     selection.select({1, 0, 2, 2});

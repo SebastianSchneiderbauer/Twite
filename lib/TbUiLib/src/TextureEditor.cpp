@@ -291,7 +291,7 @@ void TextureEditor::setActiveLayer(const size_t layer)
   }
 }
 
-const paint::PaintRect& TextureEditor::selection() const
+paint::PaintRect TextureEditor::selection() const
 {
   return m_selection.rect();
 }
@@ -1264,7 +1264,7 @@ void TextureEditor::setSelection(const paint::PaintRect& selection)
 
 void TextureEditor::updateSelection()
 {
-  const auto& rect = m_selection.rect();
+  const auto rect = m_selection.rect();
   m_canvas->setSelection({rect.x, rect.y, rect.width, rect.height});
 }
 

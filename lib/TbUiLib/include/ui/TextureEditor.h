@@ -163,7 +163,7 @@ public:
   void setActiveLayer(size_t layer);
 
   /** The selected pixels, or an empty rectangle. */
-  const paint::PaintRect& selection() const;
+  paint::PaintRect selection() const;
   void selectAll();
 
   bool canFork() const;
