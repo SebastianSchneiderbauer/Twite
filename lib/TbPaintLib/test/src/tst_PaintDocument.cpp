@@ -1,0 +1,254 @@
+/*
+ Copyright (C) 2026 Sebastian Schneiderbauer
+
+ This file is part of Twite, a fork of TrenchBroom.
+
+ Twite is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Twite is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Twite. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "paint/PaintDocument.h"
+
+#include <string>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace tb::paint
+{
+namespace
+{
+
+using Pixels = std::vector<unsigned char>;
+
+const auto Red = RgbaB{255, 0, 0, 255};
+const auto Green = RgbaB{0, 255, 0, 255};
+const auto Blue = RgbaB{0, 0, 255, 255};
+
+PaintImage filled(const int width, const int height, const RgbaB& color)
+{
+  auto image = PaintImage{width, height};
+  image.fillRect(image.bounds(), color);
+  return image;
+}
+
+PaintRect fill(
+  PaintDocument& document,
+  const size_t layerIndex,
+  const PaintRect& rect,
+  const RgbaB& color)
+{
+  document.beginStroke(layerIndex);
+  const auto changed =
+    document.draw([&](auto& image) { return image.fillRect(rect, color); });
+  document.endStroke();
+  return changed;
+}
+
+RgbaB flattenedPixel(const PaintDocument& document, const int x, const int y)
+{
+  const auto pixels = document.flatten({x, y, 1, 1});
+  return RgbaB{pixels[0], pixels[1], pixels[2], pixels[3]};
+}
+
+std::vector<std::string> layerNames(const PaintDocument& document)
+{
+  auto result = std::vector<std::string>{};
+  for (const auto& layer : document.layers())
+  {
+    result.push_back(layer.name());
+  }
+  return result;
+}
+
+} // namespace
+
+TEST_CASE("PaintDocument")
+{
+  using Names = std::vector<std::string>;
+
+  auto document = PaintDocument{filled(4, 2, Blue)};
+  const auto bounds = PaintRect{0, 0, 4, 2};
+
+  SECTION("constructor")
+  {
+    CHECK(document.width() == 4);
+    CHECK(document.height() == 2);
+    CHECK(document.bounds() == bounds);
+    CHECK(!document.canUndo());
+    CHECK(!document.canRedo());
+
+    REQUIRE(document.layers().size() == 1);
+    CHECK(document.layers()[0].name() == "Background");
+    CHECK(document.layers()[0].visible());
+    CHECK(document.layers()[0].opacity() == 255);
+    CHECK(document.layers()[0].image().pixel(0, 0) == Blue);
+  }
+
+  SECTION("layers can be added, moved and removed")
+  {
+    CHECK(document.addLayer(1, "A") == bounds);
+    CHECK(document.addLayer(2, "B") == bounds);
+    CHECK(layerNames(document) == Names{"Background", "A", "B"});
+    CHECK(flattenedPixel(document, 0, 0) == Blue);
+
+    CHECK(document.moveLayer(0, 2) == bounds);
+    CHECK(layerNames(document) == Names{"A", "B", "Background"});
+    CHECK(document.moveLayer(2, 1) == bounds);
+    CHECK(layerNames(document) == Names{"A", "Background", "B"});
+    CHECK(document.moveLayer(1, 1) == PaintRect{});
+
+    CHECK(document.removeLayer(1) == bounds);
+    CHECK(layerNames(document) == Names{"A", "B"});
+    CHECK(flattenedPixel(document, 0, 0) == RgbaB{0, 0, 0, 0});
+
+    document.undo();
+    CHECK(layerNames(document) == Names{"A", "Background", "B"});
+    CHECK(flattenedPixel(document, 0, 0) == Blue);
+    document.undo();
+    document.undo();
+    CHECK(layerNames(document) == Names{"Background", "A", "B"});
+    document.undo();
+    document.undo();
+    CHECK(layerNames(document) == Names{"Background"});
+    CHECK(!document.canUndo());
+  }
+
+  SECTION("layer properties")
+  {
+    document.addLayer(1, "A");
+    fill(document, 1, bounds, Red);
+    CHECK(flattenedPixel(document, 0, 0) == Red);
+
+    CHECK(document.setLayerVisible(1, false) == bounds);
+    CHECK(flattenedPixel(document, 0, 0) == Blue);
+    document.undo();
+    CHECK(flattenedPixel(document, 0, 0) == Red);
+
+    CHECK(document.setLayerOpacity(1, 128) == bounds);
+    CHECK(flattenedPixel(document, 0, 0) == RgbaB{128, 0, 127, 255});
+    document.undo();
+    CHECK(flattenedPixel(document, 0, 0) == Red);
+
+    // a new name does not change how the document looks
+    CHECK(document.setLayerName(1, "B") == PaintRect{});
+    CHECK(layerNames(document) == Names{"Background", "B"});
+    document.undo();
+    CHECK(layerNames(document) == Names{"Background", "A"});
+
+    // setting the current value is not a step
+    document.setLayerVisible(1, true);
+    document.setLayerOpacity(1, 255);
+    document.setLayerName(1, "A");
+    CHECK(document.canRedo());
+  }
+
+  SECTION("a stroke is one undo step")
+  {
+    document.beginStroke(0);
+    CHECK(document.strokeActive());
+    CHECK(document.draw([](auto& image) {
+      return image.setPixel(1, 0, Red);
+    }) == PaintRect{1, 0, 1, 1});
+    CHECK(document.draw([](auto& image) {
+      return image.setPixel(3, 1, Red);
+    }) == PaintRect{3, 1, 1, 1});
+
+    // changes are visible during the stroke
+    CHECK(flattenedPixel(document, 1, 0) == Red);
+    CHECK(!document.canUndo());
+
+    document.endStroke();
+    CHECK(!document.strokeActive());
+    CHECK(document.canUndo());
+
+    CHECK(document.undo() == PaintRect{1, 0, 3, 2});
+    CHECK(document.flatten(bounds) == filled(4, 2, Blue).pixels(bounds));
+    CHECK(!document.canUndo());
+
+    CHECK(document.redo() == PaintRect{1, 0, 3, 2});
+    CHECK(flattenedPixel(document, 1, 0) == Red);
+    CHECK(flattenedPixel(document, 2, 0) == Blue);
+    CHECK(flattenedPixel(document, 3, 1) == Red);
+    CHECK(!document.canRedo());
+  }
+
+  SECTION("a stroke that changes nothing is not an undo step")
+  {
+    document.beginStroke(0);
+    document.endStroke();
+    CHECK(!document.canUndo());
+
+    fill(document, 0, bounds, Blue);
+    CHECK(!document.canUndo());
+  }
+
+  SECTION("cancelStroke")
+  {
+    document.beginStroke(0);
+    document.draw([](auto& image) { return image.setPixel(1, 0, Red); });
+    document.draw([](auto& image) { return image.setPixel(2, 0, Red); });
+
+    CHECK(document.cancelStroke() == PaintRect{1, 0, 2, 1});
+    CHECK(!document.strokeActive());
+    CHECK(!document.canUndo());
+    CHECK(document.flatten(bounds) == filled(4, 2, Blue).pixels(bounds));
+  }
+
+  SECTION("a new step discards the steps that were undone")
+  {
+    fill(document, 0, {0, 0, 1, 1}, Red);
+    fill(document, 0, {1, 0, 1, 1}, Red);
+    document.undo();
+    REQUIRE(document.canRedo());
+
+    fill(document, 0, {2, 0, 1, 1}, Green);
+    CHECK(!document.canRedo());
+    CHECK(flattenedPixel(document, 1, 0) == Blue);
+
+    document.undo();
+    document.undo();
+    CHECK(!document.canUndo());
+    CHECK(document.flatten(bounds) == filled(4, 2, Blue).pixels(bounds));
+  }
+
+  SECTION("undo and redo across a removed layer")
+  {
+    document.addLayer(1, "A");
+    fill(document, 1, {0, 0, 1, 1}, Red);
+    document.removeLayer(1);
+    CHECK(flattenedPixel(document, 0, 0) == Blue);
+
+    document.undo();
+    CHECK(flattenedPixel(document, 0, 0) == Red);
+    document.undo();
+    CHECK(flattenedPixel(document, 0, 0) == Blue);
+
+    document.redo();
+    CHECK(flattenedPixel(document, 0, 0) == Red);
+    document.redo();
+    CHECK(flattenedPixel(document, 0, 0) == Blue);
+    CHECK(layerNames(document) == Names{"Background"});
+  }
+
+  SECTION("flatten returns the requested rectangle")
+  {
+    fill(document, 0, {1, 1, 1, 1}, Red);
+    fill(document, 0, {2, 1, 1, 1}, Green);
+
+    CHECK(document.flatten({1, 1, 2, 1}) == Pixels{255, 0, 0, 255, 0, 255, 0, 255});
+    CHECK(document.flatten({}).empty());
+  }
+}
+
+} // namespace tb::paint

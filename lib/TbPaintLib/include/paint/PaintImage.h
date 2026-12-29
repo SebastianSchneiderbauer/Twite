@@ -1,0 +1,90 @@
+/*
+ Copyright (C) 2026 Sebastian Schneiderbauer
+
+ This file is part of Twite, a fork of TrenchBroom.
+
+ Twite is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Twite is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Twite. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "base/Color.h"
+#include "paint/PaintRect.h"
+
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace doc
+{
+class Image;
+}
+
+namespace tb::paint
+{
+
+/**
+ * An RGBA image that can be drawn on.
+ *
+ * Drawing replaces pixels, it does not blend with them, so drawing with a transparent
+ * colour erases. Anything outside of the image is ignored. Every drawing function returns
+ * the rectangle that it drew on.
+ *
+ * Pixel data that is passed in or returned has four bytes per pixel in the order red,
+ * green, blue, alpha, with tightly packed rows from top to bottom.
+ */
+class PaintImage
+{
+private:
+  std::unique_ptr<doc::Image> m_image;
+
+public:
+  /** Creates a fully transparent image. */
+  PaintImage(int width, int height);
+  PaintImage(int width, int height, std::span<const unsigned char> pixels);
+
+  PaintImage(const PaintImage& other);
+  PaintImage(PaintImage&& other) noexcept;
+  PaintImage& operator=(const PaintImage& other);
+  PaintImage& operator=(PaintImage&& other) noexcept;
+  ~PaintImage();
+
+  int width() const;
+  int height() const;
+  PaintRect bounds() const;
+
+  RgbaB pixel(int x, int y) const;
+
+  /** The rectangle must lie within the image. */
+  std::vector<unsigned char> pixels(const PaintRect& rect) const;
+
+  /** The rectangle must lie within the image. */
+  void setPixels(const PaintRect& rect, std::span<const unsigned char> pixels);
+
+  PaintRect setPixel(int x, int y, const RgbaB& color);
+  PaintRect drawLine(int x1, int y1, int x2, int y2, const RgbaB& color);
+  PaintRect fillRect(const PaintRect& rect, const RgbaB& color);
+
+  /**
+   * Fills the connected area around the given position whose colour matches the colour at
+   * that position. The tolerance is the highest accepted difference per channel.
+   */
+  PaintRect floodFill(int x, int y, const RgbaB& color, int tolerance = 0);
+
+  /** Blends the given rectangle of this image over RGBA pixels of the same size. */
+  void blendOver(
+    std::span<unsigned char> backdrop, const PaintRect& rect, uint8_t opacity) const;
+};
+
+} // namespace tb::paint
