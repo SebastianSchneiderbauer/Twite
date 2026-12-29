@@ -27,6 +27,7 @@
 #include "kd/reflection_impl.h"
 #include "kd/result.h"
 
+#include <concepts>
 #include <functional>
 #include <future>
 #include <iostream>
@@ -46,6 +47,15 @@ struct ProcessContext
 {
   Gl& gl;
   ErrorHandler errorHandler;
+};
+
+/**
+ * A resource whose contents can be changed in place after it was uploaded.
+ */
+template <typename T>
+concept PatchableResource = requires(T& resource, const T& constResource, Gl& gl) {
+  { constResource.needsPatching() } -> std::convertible_to<bool>;
+  { resource.uploadPatches(gl) } -> std::convertible_to<bool>;
 };
 
 class TaskResult
@@ -221,6 +231,10 @@ ResourceState<T> drop(ResourceDropping<T> state, Gl& gl)
  * | Dropping       | process          | Dropped         |
  * | Dropped        | -                | -               |
  * | Failed         | -                | -               |
+ *
+ * If T is a PatchableResource, a ready resource also needs processing while patches are
+ * pending. Uploading them does not change the state, so this is done by processPatches,
+ * which reports it separately from process.
  */
 template <typename T>
 class Resource
@@ -286,8 +300,22 @@ public:
 
   bool needsProcessing() const
   {
-    return !std::holds_alternative<ResourceReady<T>>(m_state)
-           && !std::holds_alternative<ResourceFailed>(m_state);
+    return needsPatching()
+           || (!std::holds_alternative<ResourceReady<T>>(m_state)
+               && !std::holds_alternative<ResourceFailed>(m_state));
+  }
+
+  bool needsPatching() const
+  {
+    if constexpr (PatchableResource<T>)
+    {
+      const auto* state = std::get_if<ResourceReady<T>>(&m_state);
+      return state && state->resource.needsPatching();
+    }
+    else
+    {
+      return false;
+    }
   }
 
   void waitForLoading() const
@@ -328,6 +356,23 @@ public:
       return true;
     }
 
+    return false;
+  }
+
+  /**
+   * Uploads any pending patches of a ready resource. Returns true if this changed the
+   * contents of the resource.
+   */
+  bool processPatches([[maybe_unused]] const ProcessContext& context)
+  {
+    if constexpr (PatchableResource<T>)
+    {
+      if (auto* state = std::get_if<ResourceReady<T>>(&m_state);
+          state && state->resource.needsPatching())
+      {
+        return state->resource.uploadPatches(context.gl);
+      }
+    }
     return false;
   }
 

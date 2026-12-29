@@ -31,6 +31,7 @@
 #include <future>
 #include <ranges>
 #include <thread>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -49,6 +50,19 @@ struct MockResource
   std::function<void(Gl&)> mockDrop = [](auto&) {};
 
   kdl_reflect_inline_empty(MockResource);
+};
+
+struct MockPatchableResource
+{
+  void upload(Gl&) {}
+  void drop(Gl&) {}
+
+  bool needsPatching() const { return pendingPatches > 0; }
+  bool uploadPatches(Gl&) { return std::exchange(pendingPatches, 0) > 0; }
+
+  int pendingPatches = 0;
+
+  kdl_reflect_inline(MockPatchableResource, pendingPatches);
 };
 
 using ResourceT = Resource<MockResource>;
@@ -347,6 +361,39 @@ TEST_CASE("ResourceManager")
         == std::vector<std::vector<ResourceId>>{{resourceIds[1]}});
       CHECK(resourceManager.resources().empty());
       CHECK(mockDropCalls[1]);
+    }
+
+    SECTION("patching resources")
+    {
+      auto resourcePixelsDidChange = Observer<std::vector<ResourceId>>{
+        resourceManager.resourcePixelsDidChangeNotifier};
+
+      auto resource1 =
+        std::make_shared<Resource<MockPatchableResource>>(MockPatchableResource{});
+      auto resource2 =
+        std::make_shared<Resource<MockPatchableResource>>(MockPatchableResource{});
+      resourceManager.addResource(resource1);
+      resourceManager.addResource(resource2);
+
+      resourceManager.process(taskRunner, processContext);
+      REQUIRE(!resourceManager.needsProcessing());
+      CHECK(resourcePixelsDidChange.notifications.empty());
+      resourcesWereProcessed.reset();
+
+      // several patches result in one notification
+      resource2->get()->pendingPatches = 3;
+      CHECK(resourceManager.needsProcessing());
+
+      resourceManager.process(taskRunner, processContext);
+      CHECK(
+        resourcePixelsDidChange.notifications
+        == std::vector<std::vector<ResourceId>>{{resource2->id()}});
+      CHECK(resourcesWereProcessed.notifications.empty());
+      CHECK(!resourceManager.needsProcessing());
+
+      resourcePixelsDidChange.reset();
+      resourceManager.process(taskRunner, processContext);
+      CHECK(resourcePixelsDidChange.notifications.empty());
     }
   }
 }

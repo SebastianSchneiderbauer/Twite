@@ -25,6 +25,7 @@
 #include "kd/reflection_impl.h"
 
 #include <thread>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -40,6 +41,19 @@ struct MockResource
   std::function<void(Gl&)> mockDrop = [](auto&) {};
 
   kdl_reflect_inline_empty(MockResource);
+};
+
+struct MockPatchableResource
+{
+  void upload(Gl&) {}
+  void drop(Gl&) {}
+
+  bool needsPatching() const { return pendingPatches > 0; }
+  bool uploadPatches(Gl&) { return std::exchange(pendingPatches, 0) > 0; }
+
+  int pendingPatches = 0;
+
+  kdl_reflect_inline(MockPatchableResource, pendingPatches);
 };
 
 using ResourceT = Resource<MockResource>;
@@ -900,6 +914,50 @@ TEST_CASE("Resource")
       auto resource = ResourceT{[&]() { return Result<MockResource>{MockResource{}}; }};
       setResourceState<ResourceDropped>(resource, mockTaskRunner, processContext);
       CHECK(!resource.isLoaded());
+    }
+  }
+
+  SECTION("needsPatching and processPatches")
+  {
+    static_assert(!PatchableResource<MockResource>);
+    static_assert(PatchableResource<MockPatchableResource>);
+
+    SECTION("a resource that cannot be patched")
+    {
+      auto unpatchable = Resource{MockResource{}};
+      unpatchable.uploadSync(testGl);
+
+      CHECK(!unpatchable.needsPatching());
+      CHECK(!unpatchable.needsProcessing());
+      CHECK(!unpatchable.processPatches(processContext));
+    }
+
+    SECTION("a resource that can be patched")
+    {
+      auto patchable = Resource{MockPatchableResource{1}};
+
+      // patches wait until the resource is ready
+      REQUIRE(patchable.isLoaded());
+      CHECK(!patchable.needsPatching());
+      CHECK(!patchable.processPatches(processContext));
+
+      CHECK(patchable.process(taskRunner, processContext));
+      CHECK(patchable.needsPatching());
+      CHECK(patchable.needsProcessing());
+
+      // process only reports state changes and leaves the patches alone
+      CHECK(!patchable.process(taskRunner, processContext));
+      CHECK(patchable.needsPatching());
+
+      CHECK(patchable.processPatches(processContext));
+      CHECK(!patchable.needsPatching());
+      CHECK(!patchable.needsProcessing());
+      CHECK(!patchable.processPatches(processContext));
+
+      patchable.get()->pendingPatches = 1;
+      patchable.drop();
+      CHECK(!patchable.needsPatching());
+      CHECK(!patchable.processPatches(processContext));
     }
   }
 }

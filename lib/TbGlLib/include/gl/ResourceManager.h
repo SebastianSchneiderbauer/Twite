@@ -50,6 +50,7 @@ public:
 
   virtual void drop() = 0;
   virtual bool process(TaskRunner taskRunner, const ProcessContext& processContext) = 0;
+  virtual bool processPatches(const ProcessContext& processContext) = 0;
 };
 
 template <typename T>
@@ -76,6 +77,10 @@ public:
   {
     return m_resource->process(taskRunner, processContext);
   }
+  bool processPatches(const ProcessContext& processContext) override
+  {
+    return m_resource->processPatches(processContext);
+  }
   std::optional<std::string> error() const
   {
     return std::visit(
@@ -90,6 +95,12 @@ class ResourceManager
 {
 public:
   Notifier<const std::vector<ResourceId>&> resourcesWereProcessedNotifier;
+
+  /**
+   * Notifies about resources whose pixels changed in place. Their state, size and GL ID
+   * are unchanged, so observers only need to redraw.
+   */
+  Notifier<const std::vector<ResourceId>&> resourcePixelsDidChangeNotifier;
 
 private:
   std::vector<std::unique_ptr<ResourceWrapperBase>> m_resources;
@@ -138,6 +149,7 @@ public:
               : std::function{[]() { return true; }};
 
     auto processedResourceIds = std::vector<ResourceId>{};
+    auto patchedResourceIds = std::vector<ResourceId>{};
 
     for (auto it = m_resources.begin(); it != m_resources.end() && checkTimeout();)
     {
@@ -153,6 +165,10 @@ public:
         {
           processedResourceIds.push_back(resourceWrapper->id());
         }
+        else if (resourceWrapper->processPatches(processContext))
+        {
+          patchedResourceIds.push_back(resourceWrapper->id());
+        }
       }
 
       it = resourceWrapper->useCount() == 1 && resourceWrapper->isDropped()
@@ -163,6 +179,11 @@ public:
     if (!processedResourceIds.empty())
     {
       resourcesWereProcessedNotifier(processedResourceIds);
+    }
+
+    if (!patchedResourceIds.empty())
+    {
+      resourcePixelsDidChangeNotifier(patchedResourceIds);
     }
   }
 };
