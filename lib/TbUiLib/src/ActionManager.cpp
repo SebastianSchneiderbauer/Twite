@@ -2029,16 +2029,16 @@ void ActionManager::createHelpMenu()
 {
   auto& helpMenu = createMainMenu("Help");
   helpMenu.addItem(addAction(Action{
-    std::filesystem::path{"Menu/Help/TrenchBroom Manual"},
-    "TrenchBroom Manual",
+    std::filesystem::path{"Menu/Help/Twite Manual"},
+    "Twite Manual",
     ActionContext::Any,
     standardShortcut(StandardShortcut::HelpContents),
     [](auto& context) { context.appController().showManual(); },
     [](const auto&) { return true; },
   }));
   helpMenu.addItem(addAction(Action{
-    "Menu/File/About TrenchBroom",
-    "About TrenchBroom",
+    "Menu/File/About Twite",
+    "About Twite",
     ActionContext::Any,
     KeySequence{},
     [](auto& context) { context.appController().showAboutDialog(); },

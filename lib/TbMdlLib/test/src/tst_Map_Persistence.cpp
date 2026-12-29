@@ -44,7 +44,7 @@ namespace tb::mdl
 TEST_CASE("Map_Persistence")
 {
   const auto generatorComment =
-    fmt::format("// Generator: TrenchBroom {} (Build {})\n", VERSION_STR, BUILD_ID_STR);
+    fmt::format("// Generator: Twite {} (Build {})\n", VERSION_STR, BUILD_ID_STR);
 
   SECTION("save")
   {

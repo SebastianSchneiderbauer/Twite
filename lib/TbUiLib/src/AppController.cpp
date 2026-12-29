@@ -113,7 +113,7 @@ auto createGameManager()
                auto messageBox = QMessageBox{};
                messageBox.setIcon(QMessageBox::Warning);
                messageBox.setStandardButtons(QMessageBox::Ok);
-               messageBox.setWindowTitle("TrenchBroom");
+               messageBox.setWindowTitle("Twite");
                messageBox.setText("Some game configurations could not be loaded.");
                messageBox.setInformativeText(QString::fromStdString(body));
 
@@ -232,7 +232,7 @@ AppController::AppController(
   , m_welcomeWindow{std::make_unique<WelcomeWindow>(*this)}
   , m_aboutDialog{std::make_unique<AboutDialog>(*this)}
   , m_manualRedirectFile{new QTemporaryFile{
-      pathAsQString(SystemPaths::tempDirectory() / "TrenchBroom-redirect-XXXXXX.html"),
+      pathAsQString(SystemPaths::tempDirectory() / "Twite-redirect-XXXXXX.html"),
       this}}
 {
   using namespace std::chrono_literals;
@@ -316,9 +316,9 @@ void AppController::askForAutoUpdates()
     const auto enableAutoCheck =
       QMessageBox::question(
         nullptr,
-        "TrenchBroom",
+        "Twite",
         tr(
-          R"(TrenchBroom can check for updates automatically. Would you like to enable this now?)"),
+          R"(Twite can check for updates automatically. Would you like to enable this now?)"),
         QMessageBox::Yes | QMessageBox::No)
       == QMessageBox::Yes;
 
@@ -356,7 +356,7 @@ bool AppController::newDocument()
            })
          | kdl::transform_error([&](const auto& e) {
              QMessageBox::critical(
-               nullptr, "TrenchBroom", e.msg.c_str(), QMessageBox::Ok);
+               nullptr, "Twite", e.msg.c_str(), QMessageBox::Ok);
              return false;
            })
          | kdl::value();
@@ -417,7 +417,7 @@ bool AppController::openDocument(const std::filesystem::path& path)
            })
          | kdl::transform_error([&](const auto& e) {
              QMessageBox::critical(
-               nullptr, "TrenchBroom", e.msg.c_str(), QMessageBox::Ok);
+               nullptr, "Twite", e.msg.c_str(), QMessageBox::Ok);
              return false;
            })
          | kdl::value();

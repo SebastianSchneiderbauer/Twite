@@ -230,7 +230,7 @@ TEST_CASE("Autosaver")
     const auto mapHeader = fmt::format(
       R"(// Game: Test
 // Format: Standard
-// Generator: TrenchBroom {} (Build {})
+// Generator: Twite {} (Build {})
 )",
       VERSION_STR,
       BUILD_ID_STR);

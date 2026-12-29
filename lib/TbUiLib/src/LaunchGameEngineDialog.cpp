@@ -260,7 +260,7 @@ void LaunchGameEngineDialog::launchProfile(const mdl::GameEngineProfile& profile
 
         auto* messageBox = new QMessageBox{
           QMessageBox::Critical,
-          "TrenchBroom",
+          "Twite",
           QString::fromStdString(message),
           QMessageBox::Ok,
           this};

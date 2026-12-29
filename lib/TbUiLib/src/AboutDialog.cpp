@@ -39,14 +39,21 @@ AboutDialog::AboutDialog(AppController& appController)
 void AboutDialog::createGui()
 {
   const auto creditsString = tr(R"(
+github.com/SebastianSchneiderbauer/Twite<br />
+<br />
+Twite is a modified version of TrenchBroom by Kristian Duske and the TrenchBroom contributors:<br />
 github.com/TrenchBroom/TrenchBroom<br />
 <br />
-<b>Developers</b><br />
+<b>Twite Developer</b><br />
+<br />
+Sebastian Schneiderbauer<br />
+<br />
+<b>TrenchBroom Developers</b><br />
 <br />
 Kristian Duske<br />
 Eric Wasylishen<br />
 <br />
-<b>Contributors</b><br />
+<b>TrenchBroom Contributors</b><br />
 20kdc,
 aapokaapo,
 Amara M. Kilic,

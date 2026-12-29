@@ -403,7 +403,7 @@ void QPreferenceStoreDelegate::showErrorAndDisableFileReadWrite(
   const auto message =
     tr(
       "%1\n\n"
-      "%2\n\nPlease correct the problem (%3) and restart TrenchBroom.\n"
+      "%2\n\nPlease correct the problem (%3) and restart Twite.\n"
       "Further settings changes will not be saved this session.")
       .arg(reason)
       .arg(m_preferenceFilePath)
@@ -411,7 +411,7 @@ void QPreferenceStoreDelegate::showErrorAndDisableFileReadWrite(
 
   QTimer::singleShot(0, [=] {
     auto dialog = QMessageBox(
-      QMessageBox::Icon::Critical, tr("TrenchBroom"), message, QMessageBox::Ok);
+      QMessageBox::Icon::Critical, tr("Twite"), message, QMessageBox::Ok);
     dialog.exec();
   });
 }

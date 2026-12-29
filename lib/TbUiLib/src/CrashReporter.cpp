@@ -87,8 +87,8 @@ std::string makeCrashReport(const auto& stacktrace, const auto& reason)
   ss << "GL_RENDERER:\t" << glInfo.renderer << std::endl;
   ss << "GL_VERSION:\t" << glInfo.version << std::endl;
 
-  ss << "TrenchBroom Version:\t" << getBuildVersion().toStdString() << std::endl;
-  ss << "TrenchBroom Build:\t" << getBuildIdStr().toStdString() << std::endl;
+  ss << "Twite Version:\t" << getBuildVersion().toStdString() << std::endl;
+  ss << "Twite Build:\t" << getBuildIdStr().toStdString() << std::endl;
 
   ss << "Reason:\t" << reason << std::endl;
 
@@ -111,7 +111,7 @@ std::filesystem::path crashReportBasePath()
                               ? mapPath.parent_path() / mapPath.stem() += "-crash.txt"
                               : pathFromQString(QStandardPaths::writableLocation(
                                   QStandardPaths::DocumentsLocation))
-                                  / "trenchbroom-crash.txt";
+                                  / "twite-crash.txt";
 
   // ensure it doesn't exist
   auto index = 0;

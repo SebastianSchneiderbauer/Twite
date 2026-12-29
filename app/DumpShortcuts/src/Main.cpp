@@ -208,7 +208,7 @@ int main(int argc, char* argv[])
     std::make_unique<QPreferenceStore>(pathAsQString(SystemPaths::preferenceFilePath())));
 
   auto parser = QCommandLineParser{};
-  parser.setApplicationDescription("Dump TrenchBroom keyboard shortcuts as JavaScript.");
+  parser.setApplicationDescription("Dump Twite keyboard shortcuts as JavaScript.");
   parser.addHelpOption();
   parser.addPositionalArgument(
     "output", "Write output to this file instead of stdout.", "output");

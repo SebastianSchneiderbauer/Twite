@@ -45,8 +45,12 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
   auto* appIcon = new QLabel{};
   appIcon->setPixmap(appIconImage);
 
-  auto* appName = new QLabel{tr("TrenchBroom")};
+  auto* appName = new QLabel{tr("Twite")};
   setHeaderStyle(appName);
+
+  auto* appLongName =
+    new QLabel{tr("TrenchBroom with integrated texture editing")};
+  setInfoStyle(appLongName);
 
   auto* appLine = new BorderLine{};
   auto* appClaim = new QLabel{tr("Level Editor")};
@@ -88,6 +92,7 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
   layout->addStretch();
   layout->addWidget(appIcon, 0, Qt::AlignHCenter);
   layout->addWidget(appName, 0, Qt::AlignHCenter);
+  layout->addWidget(appLongName, 0, Qt::AlignHCenter);
   layout->addWidget(appLine);
   layout->addWidget(appClaim, 0, Qt::AlignHCenter);
   layout->addWidget(versionWidget, 0, Qt::AlignHCenter);
@@ -101,7 +106,7 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
 void AppInfoPanel::versionInfoClicked()
 {
   const auto str =
-    tr("TrenchBroom %1 Build %2").arg(getBuildVersion()).arg(getBuildIdStr());
+    tr("Twite %1 Build %2").arg(getBuildVersion()).arg(getBuildIdStr());
 
   QApplication::clipboard()->setText(str);
 }

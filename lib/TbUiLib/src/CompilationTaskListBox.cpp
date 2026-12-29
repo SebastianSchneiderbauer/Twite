@@ -168,7 +168,7 @@ Variables are allowed.)");
   m_dropEntity->setPlaceholderText("enter classname");
   formLayout->addRow("Add Entity", m_dropEntity);
 
-  m_stripTbProperties = new QCheckBox{"Strip TrenchBroom specific entity properties"};
+  m_stripTbProperties = new QCheckBox{"Strip editor specific entity properties"};
   m_stripTbProperties->setToolTip(
     tr("Set this checkbox to strip any entity properties starting with _tb_ from the "
        "exported map file. Some compilers cannot handle these properties."));

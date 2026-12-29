@@ -63,7 +63,7 @@ using namespace tb;
 using namespace tb::ui;
 
 static_assert(
-  QT_VERSION >= QT_VERSION_CHECK(6, 8, 0), "TrenchBroom requires Qt 6.8.0 or later");
+  QT_VERSION >= QT_VERSION_CHECK(6, 8, 0), "Twite requires Qt 6.8.0 or later");
 
 extern void qt_set_sequence_auto_mnemonic(bool b);
 
@@ -246,7 +246,7 @@ auto createAppController()
              fmt::format(R"(Game configurations could not be loaded: {})", e.msg);
 
            QMessageBox::critical(
-             nullptr, "TrenchBroom", QString::fromStdString(msg), QMessageBox::Ok);
+             nullptr, "Twite", QString::fromStdString(msg), QMessageBox::Ok);
            QCoreApplication::exit(1);
          })
          | kdl::value();

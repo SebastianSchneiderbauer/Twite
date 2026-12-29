@@ -176,7 +176,7 @@ TEST_CASE("Map")
     REQUIRE(map.saveTo(env.dir() / "test.map"));
 
     const auto expectedGenerator =
-      fmt::format("// Generator: TrenchBroom {} (Build {})", VERSION_STR, BUILD_ID_STR);
+      fmt::format("// Generator: Twite {} (Build {})", VERSION_STR, BUILD_ID_STR);
     CHECK_THAT(env.loadFile("test.map"), ContainsSubstring(expectedGenerator));
   }
 
