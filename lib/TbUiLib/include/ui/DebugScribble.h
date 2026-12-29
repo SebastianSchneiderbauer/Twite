@@ -19,22 +19,24 @@
 
 #pragma once
 
+#include "paint/PaintRect.h"
+
 #include <cstddef>
 
-namespace tb::gl
+namespace tb::paint
 {
-class Texture;
+class PaintDocument;
 }
 
 namespace tb::ui
 {
 
 /**
- * Queues a diagonal row of coloured squares as pixel patches on the given texture and its
- * mip levels. Different stroke numbers give different positions and colours.
+ * Draws a line across the bottom layer of the given document as one stroke. Different
+ * stroke numbers give different positions and colours.
  *
- * Returns false if the texture cannot be painted because it is compressed.
+ * Returns the rectangle that was changed.
  */
-bool scribbleOnTexture(gl::Texture& texture, size_t stroke);
+paint::PaintRect scribble(paint::PaintDocument& document, size_t stroke);
 
 } // namespace tb::ui

@@ -41,9 +41,7 @@
 
 #include "base/PreferenceManager.h"
 #include "gl/GlManager.h"
-#include "gl/Material.h"
 #include "gl/ResourceManager.h"
-#include "mdl/AssetManager.h"
 #include "mdl/Autosaver.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
@@ -69,7 +67,6 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Patches.h"
 #include "mdl/Map_Selection.h"
-#include "mdl/MaterialManager.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/Node.h"
 #include "mdl/PasteType.h"
@@ -101,6 +98,7 @@
 #include "ui/MapViewToolBox.h"
 #include "ui/MapWindowManager.h"
 #include "ui/ObjExportDialog.h"
+#include "ui/PaintSession.h"
 #include "ui/QPathUtils.h"
 #include "ui/QStringUtils.h"
 #include "ui/QStyleUtils.h"
@@ -122,6 +120,7 @@
 #include "kd/k.h"
 #include "kd/overload.h"
 #include "kd/ranges/to.h"
+#include "kd/result.h"
 #include "kd/string_format.h"
 #include "kd/string_utils.h"
 
@@ -174,6 +173,7 @@ using namespace std::chrono_literals;
 MapWindow::MapWindow(AppController& appController, std::unique_ptr<MapDocument> document)
   : m_appController{appController}
   , m_document{std::move(document)}
+  , m_paintSession{std::make_unique<PaintSession>(*m_document)}
   , m_lastInputTime{std::chrono::system_clock::now()}
   , m_autosaveTimer{new QTimer{this}}
   , m_updateTitleSignalDelayer{new SignalDelayer{500ms, this}}
@@ -249,6 +249,7 @@ MapWindow::~MapWindow()
 
   // let's trigger a final autosave before releasing the document
   m_document->triggerAutosave();
+  m_paintSession.reset();
   m_document.reset();
 
   // FIXME: m_contextManager is deleted via smart pointer; it may release openGL resources
@@ -2396,8 +2397,7 @@ void MapWindow::debugShowPalette()
 
 void MapWindow::debugScribbleOnTexture()
 {
-  auto& map = m_document->map();
-  const auto faces = map.selection().allBrushFaces();
+  const auto faces = m_document->map().selection().allBrushFaces();
   if (faces.empty())
   {
     logger().info() << "Select a brush or a face to scribble on its texture";
@@ -2407,12 +2407,12 @@ void MapWindow::debugScribbleOnTexture()
   static auto stroke = size_t(0);
 
   const auto& materialName = faces.front().face().materialName();
-  auto* material = map.assetManager().materialManager().material(materialName);
-  auto* texture = gl::getTexture(material);
-  if (!texture || !scribbleOnTexture(*texture, stroke++))
-  {
-    logger().info() << "Cannot scribble on material '" << materialName << "'";
-  }
+  m_paintSession->open(materialName) | kdl::transform([&](const auto*) {
+    m_paintSession->edit(
+      materialName, [&](auto& document) { return scribble(document, stroke++); });
+  }) | kdl::transform_error([&](const auto& e) {
+    logger().error() << "Cannot scribble on material '" << materialName << "': " << e.msg;
+  });
 }
 
 void MapWindow::focusChange(QWidget* /* oldFocus */, QWidget* newFocus)

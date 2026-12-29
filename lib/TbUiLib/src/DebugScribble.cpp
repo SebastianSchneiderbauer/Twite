@@ -19,69 +19,41 @@
 
 #include "ui/DebugScribble.h"
 
-#include "gl/Texture.h"
-#include "gl/TextureBuffer.h"
+#include "paint/PaintDocument.h"
 
 #include <algorithm>
 #include <array>
 
 namespace tb::ui
 {
-namespace
+
+paint::PaintRect scribble(paint::PaintDocument& document, const size_t stroke)
 {
+  static const auto colors = std::array{
+    RgbaB{255, 0, 255, 255},
+    RgbaB{0, 255, 0, 255},
+    RgbaB{255, 255, 255, 255},
+  };
+  constexpr auto positionCount = size_t(8);
 
-constexpr auto SquareCount = size_t(8);
-constexpr auto MipLevelCount = size_t(4);
+  const auto& color = colors[stroke % colors.size()];
+  const auto thickness = std::max(1, document.height() / 16);
+  const auto y = int(stroke % positionCount) * document.height() / int(positionCount);
 
-// Every channel is either 0 or 255, and red and blue may be swapped by the format
-constexpr auto Colors = std::array{
-  std::array<unsigned char, 4>{255, 0, 255, 255},
-  std::array<unsigned char, 4>{0, 255, 0, 255},
-  std::array<unsigned char, 4>{255, 255, 255, 255},
-};
-
-gl::TexturePatch makeSquare(
-  const gl::Texture& texture,
-  const size_t mipLevel,
-  const size_t stroke,
-  const size_t index)
-{
-  const auto mipSize = gl::sizeAtMipLevel(texture.width(), texture.height(), mipLevel);
-  const auto width = std::max(size_t(1), mipSize.x() / SquareCount);
-  const auto height = std::max(size_t(1), mipSize.y() / SquareCount);
-  const auto x = std::min(index * mipSize.x() / SquareCount, mipSize.x() - width);
-  const auto y = std::min(
-    (index + stroke) % SquareCount * mipSize.y() / SquareCount, mipSize.y() - height);
-
-  const auto bytesPerPixel = gl::bytesPerPixelForFormat(texture.format());
-  const auto& color = Colors[stroke % Colors.size()];
-
-  auto buffer = gl::TextureBuffer{width * height * bytesPerPixel};
-  for (size_t i = 0; i < buffer.size(); ++i)
-  {
-    buffer.data()[i] = color[i % bytesPerPixel];
-  }
-
-  return {mipLevel, x, y, width, height, std::move(buffer)};
-}
-
-} // namespace
-
-bool scribbleOnTexture(gl::Texture& texture, const size_t stroke)
-{
-  if (gl::isCompressedFormat(texture.format()))
-  {
-    return false;
-  }
-
-  for (size_t mipLevel = 0; mipLevel < MipLevelCount; ++mipLevel)
-  {
-    for (size_t index = 0; index < SquareCount; ++index)
+  document.beginStroke(0);
+  const auto rect = document.draw([&](auto& image) {
+    auto changed = paint::PaintRect{};
+    for (auto i = 0; i < thickness; ++i)
     {
-      texture.queuePatch(makeSquare(texture, mipLevel, stroke, index));
+      changed = paint::merge(
+        changed,
+        image.drawLine(
+          0, y + i, document.width() - 1, document.height() - 1 - y + i, color));
     }
-  }
-  return true;
+    return changed;
+  });
+  document.endStroke();
+  return rect;
 }
 
 } // namespace tb::ui

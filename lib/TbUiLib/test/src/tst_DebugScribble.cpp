@@ -17,12 +17,8 @@
  along with Twite. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "gl/MockGl.h"
-#include "gl/TestUtils.h"
-#include "gl/Texture.h"
+#include "paint/PaintDocument.h"
 #include "ui/DebugScribble.h"
-
-#include <set>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -30,59 +26,23 @@
 namespace tb::ui
 {
 
-TEST_CASE("scribbleOnTexture")
+TEST_CASE("scribble")
 {
-  auto gl = gl::MockGl{};
-  gl::installTextureUploadSupport(gl);
+  const auto [width, height] =
+    GENERATE(std::pair{64, 64}, std::pair{16, 128}, std::pair{3, 1});
+  const auto stroke = GENERATE(size_t(0), size_t(7), size_t(100));
 
-  auto patchedMipLevels = std::set<GLint>{};
-  gl.onTexSubImage2D = [&](
-                         GLenum,
-                         const GLint mipLevel,
-                         GLint,
-                         GLint,
-                         GLsizei,
-                         GLsizei,
-                         GLenum,
-                         GLenum,
-                         const GLvoid*) { patchedMipLevels.insert(mipLevel); };
+  auto document = paint::PaintDocument{paint::PaintImage{width, height}};
+  const auto original = document.flatten(document.bounds());
 
-  SECTION("scribbles on every uploaded mip level")
-  {
-    // queuePatch checks that every patch lies within the texture
-    const auto [width, height] = GENERATE(
-      std::pair{size_t(64), size_t(64)},
-      std::pair{size_t(16), size_t(128)},
-      std::pair{size_t(3), size_t(1)});
-    const auto format = GENERATE(GLenum(GL_RGBA), GLenum(GL_BGR));
-    const auto stroke = GENERATE(size_t(0), size_t(7), size_t(100));
+  const auto rect = scribble(document, stroke);
+  CHECK(!rect.empty());
+  CHECK(document.bounds().contains(rect));
+  CHECK(document.flatten(document.bounds()) != original);
 
-    auto buffers = gl::TextureBufferList{};
-    gl::setMipBufferSize(buffers, 2, width, height, format);
-
-    auto texture = gl::Texture{
-      width, height, RgbaF{}, format, gl::NoEmbeddedDefaults{}, std::move(buffers)};
-    texture.upload(gl);
-
-    CHECK(scribbleOnTexture(texture, stroke));
-    CHECK(texture.uploadPatches(gl));
-    CHECK(patchedMipLevels == std::set<GLint>{0, 1});
-  }
-
-  SECTION("leaves compressed textures alone")
-  {
-    const auto format = GLenum(GL_COMPRESSED_RGBA_S3TC_DXT1_EXT);
-
-    auto buffers = gl::TextureBufferList{};
-    gl::setMipBufferSize(buffers, 1, 4, 4, format);
-
-    auto texture =
-      gl::Texture{4, 4, RgbaF{}, format, gl::NoEmbeddedDefaults{}, std::move(buffers)};
-    texture.upload(gl);
-
-    CHECK(!scribbleOnTexture(texture, 0));
-    CHECK(!texture.needsPatching());
-  }
+  CHECK(document.undo() == rect);
+  CHECK(document.flatten(document.bounds()) == original);
+  CHECK(!document.canUndo());
 }
 
 } // namespace tb::ui

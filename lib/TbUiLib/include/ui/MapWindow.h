@@ -80,6 +80,7 @@ class MapDocument;
 class MapViewBase;
 class MapViewToolBox;
 class ObjExportDialog;
+class PaintSession;
 class SignalDelayer;
 class SwitchableMapViewContainer;
 class Tool;
@@ -90,6 +91,7 @@ class MapWindow : public QMainWindow
 private:
   AppController& m_appController;
   std::unique_ptr<MapDocument> m_document;
+  std::unique_ptr<PaintSession> m_paintSession;
 
   std::chrono::time_point<std::chrono::system_clock> m_lastInputTime;
   QTimer* m_autosaveTimer = nullptr;
