@@ -361,4 +361,27 @@ void PaintDocument::addStep(Step step)
   m_position = m_steps.size();
 }
 
+PaintDocument cropRepeated(const PaintDocument& document, const PaintRect& area)
+{
+  contract_pre(!area.empty());
+
+  auto layers = std::vector<PaintLayer>{};
+  for (const auto& layer : document.layers())
+  {
+    const auto& source = layer.image();
+    auto image = PaintImage{area.width, area.height};
+    for (auto y = 0; y < area.height; ++y)
+    {
+      const auto sourceY = wrapPosition(area.y + y, source.height());
+      for (auto x = 0; x < area.width; ++x)
+      {
+        const auto sourceX = wrapPosition(area.x + x, source.width());
+        image.setPixel(x, y, source.pixel(sourceX, sourceY));
+      }
+    }
+    layers.emplace_back(layer.name(), std::move(image), layer.visible(), layer.opacity());
+  }
+  return PaintDocument{std::move(layers)};
+}
+
 } // namespace tb::paint

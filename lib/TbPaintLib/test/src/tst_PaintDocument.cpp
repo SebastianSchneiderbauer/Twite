@@ -325,4 +325,29 @@ TEST_CASE("PaintDocument")
   }
 }
 
+TEST_CASE("cropRepeated")
+{
+  auto bottom = PaintImage{2, 2};
+  bottom.setPixel(0, 0, Red);
+  auto layers = std::vector<PaintLayer>{};
+  layers.emplace_back("Bottom", std::move(bottom));
+  layers.emplace_back("Top", PaintImage{2, 2}, false, uint8_t(100));
+  const auto document = PaintDocument{std::move(layers)};
+
+  const auto result = cropRepeated(document, {-1, 2, 4, 1});
+  CHECK(result.bounds() == PaintRect{0, 0, 4, 1});
+  CHECK(!result.isModified());
+  CHECK(!result.canUndo());
+  REQUIRE(result.layers().size() == 2);
+  CHECK(result.layers()[1].name() == "Top");
+  CHECK(!result.layers()[1].visible());
+  CHECK(result.layers()[1].opacity() == 100);
+
+  const auto& image = result.layers()[0].image();
+  CHECK(image.pixel(0, 0) == RgbaB{0, 0, 0, 0});
+  CHECK(image.pixel(1, 0) == Red);
+  CHECK(image.pixel(2, 0) == RgbaB{0, 0, 0, 0});
+  CHECK(image.pixel(3, 0) == Red);
+}
+
 } // namespace tb::paint

@@ -298,7 +298,12 @@ Result<void> PaintSession::create(
 Result<void> PaintSession::create(
   const std::string& materialName, paint::PaintImage image)
 {
-  const auto document = paint::PaintDocument{std::move(image)};
+  return create(materialName, paint::PaintDocument{std::move(image)});
+}
+
+Result<void> PaintSession::create(
+  const std::string& materialName, const paint::PaintDocument& document)
+{
   return saveNewTexture(materialName, document)
          | kdl::and_then([&]() { return loadNewMaterial(materialName); });
 }

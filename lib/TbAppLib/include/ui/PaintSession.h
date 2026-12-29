@@ -173,6 +173,10 @@ public:
   /** Like the other function, but the new texture shows the given image. */
   Result<void> create(const std::string& materialName, paint::PaintImage image);
 
+  /** Like the other functions, but the new texture also has the document's layers. */
+  Result<void> create(
+    const std::string& materialName, const paint::PaintDocument& document);
+
 private:
   std::filesystem::path layerFilePath(const std::filesystem::path& texturePath) const;
 

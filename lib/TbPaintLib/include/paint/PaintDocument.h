@@ -194,4 +194,10 @@ private:
   void addStep(Step step);
 };
 
+/**
+ * Creates a document of the size of the given area. Its layers show that area of the
+ * layers of the given document, which are repeated endlessly in all directions.
+ */
+PaintDocument cropRepeated(const PaintDocument& document, const PaintRect& area);
+
 } // namespace tb::paint

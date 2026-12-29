@@ -453,6 +453,16 @@ TEST_CASE("PaintSession")
     CHECK(imageDocument->bounds() == paint::PaintRect{0, 0, 2, 1});
     CHECK(documentPixel(*imageDocument, 1, 0) == Red);
     CHECK(documentPixel(*imageDocument, 0, 0) == RgbaB{0, 0, 0, 0});
+
+    auto layers = std::vector<paint::PaintLayer>{};
+    layers.emplace_back("Bottom", paint::PaintImage{3, 2});
+    layers.emplace_back("Top", paint::PaintImage{3, 2});
+    REQUIRE(session.create("base/layers", paint::PaintDocument{std::move(layers)})
+              .is_success());
+    const auto* layeredDocument = session.open("base/layers") | kdl::value();
+    REQUIRE(layeredDocument->layers().size() == 2);
+    CHECK(layeredDocument->layers()[1].name() == "Top");
+    CHECK(!session.fileWasChanged("base/layers"));
   }
 
   SECTION("layers")
