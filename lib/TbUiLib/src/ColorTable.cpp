@@ -107,7 +107,7 @@ void ColorTable::mouseReleaseEvent(QMouseEvent* event)
   const auto row = (pos.y() - m_cellSpacing) / (m_cellSize + m_cellSpacing);
 
   const auto index = static_cast<size_t>(row * cols + col);
-  if (index < m_colors.size())
+  if (col < cols && index < m_colors.size())
   {
     const auto& color = m_colors[index];
     emit colorTableSelected(color);
