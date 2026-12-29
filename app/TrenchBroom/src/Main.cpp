@@ -568,7 +568,6 @@ int main(int argc, char* argv[])
   installFileEventFilter(*appController);
 #endif
 
-  appController->askForAutoUpdates();
   appController->triggerAutoUpdateCheck();
 
   if (!openFiles(*appController, fileNames))
