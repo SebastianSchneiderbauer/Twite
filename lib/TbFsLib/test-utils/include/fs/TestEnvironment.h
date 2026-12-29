@@ -50,6 +50,9 @@ public:
   void createDirectory(const std::filesystem::path& path);
   void createFile(const std::filesystem::path& path, std::string_view contents);
   void createFileAtomically(const std::filesystem::path& path, std::string_view contents);
+
+  /** Like createFile, but Windows doesn't change the line endings. */
+  void createBinaryFile(const std::filesystem::path& path, std::string_view contents);
   void createSymLink(
     const std::filesystem::path& target, const std::filesystem::path& link);
 
@@ -62,6 +65,9 @@ public:
     const std::filesystem::path& path) const;
 
   std::string loadFile(const std::filesystem::path& path) const;
+
+  /** Like loadFile, but Windows neither changes the line endings nor stops early. */
+  std::string loadBinaryFile(const std::filesystem::path& path) const;
 
   template <typename F>
   auto withTempFile(const std::string& contents, const F& f)

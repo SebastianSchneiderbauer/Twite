@@ -93,6 +93,13 @@ void TestEnvironment::createFile(
   stream << contents;
 }
 
+void TestEnvironment::createBinaryFile(
+  const std::filesystem::path& path, const std::string_view contents)
+{
+  auto stream = std::ofstream{m_dir / path, std::ios::out | std::ios::binary};
+  stream << contents;
+}
+
 void TestEnvironment::createFileAtomically(
   const std::filesystem::path& path, const std::string_view contents)
 {
@@ -171,6 +178,12 @@ std::vector<std::filesystem::path> TestEnvironment::directoryContents(
 std::string TestEnvironment::loadFile(const std::filesystem::path& path) const
 {
   auto stream = std::ifstream{m_dir / path, std::ios::in};
+  return std::string{std::istreambuf_iterator<char>{stream}, {}};
+}
+
+std::string TestEnvironment::loadBinaryFile(const std::filesystem::path& path) const
+{
+  auto stream = std::ifstream{m_dir / path, std::ios::in | std::ios::binary};
   return std::string{std::istreambuf_iterator<char>{stream}, {}};
 }
 

@@ -274,7 +274,7 @@ TEST_CASE("PaintSession")
 
     session.edit("wall", undo);
     rects.clear();
-    env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+    env.createFileAtomically("textures/wall.tga", makeTga(4, 4, Green));
     mdl::reloadAssets(document->map());
     processResources();
     CHECK(rects == std::vector{paint::PaintRect{0, 0, 4, 4}});
@@ -388,7 +388,7 @@ TEST_CASE("PaintSession")
       processResources();
 
       // the original is as it was before
-      CHECK(env.loadFile("textures/wall.tga") == makeTga(8, 4, Blue));
+      CHECK(env.loadBinaryFile("textures/wall.tga") == makeTga(8, 4, Blue));
       CHECK(!session.isModified("wall"));
       CHECK(!session.document("wall")->canUndo());
       CHECK(documentPixel(*session.document("wall"), 2, 1) == Blue);
@@ -428,14 +428,14 @@ TEST_CASE("PaintSession")
       session.edit("wall", paintPixel(2, 1, Red));
       CHECK(session.fork("wall", "broken").is_error());
       CHECK(session.isModified("wall"));
-      CHECK(env.loadFile("textures/broken.tga") == "not an image");
+      CHECK(env.loadBinaryFile("textures/broken.tga") == "not an image");
     }
   }
 
   SECTION("create")
   {
     CHECK(session.create("wall", 4, 4).is_error());
-    CHECK(env.loadFile("textures/wall.tga") == makeTga(8, 4, Blue));
+    CHECK(env.loadBinaryFile("textures/wall.tga") == makeTga(8, 4, Blue));
 
     REQUIRE(session.create("base/blank", 6, 3).is_success());
     CHECK(std::filesystem::exists(env.dir() / "textures/base/blank.tga"));
@@ -530,7 +530,7 @@ TEST_CASE("PaintSession")
       session.edit("wall", undo);
       session.edit("wall", undo);
       REQUIRE(session.save("wall").is_success());
-      const auto saved = decodeOpenRaster(env.loadFile(layerFile)) | kdl::value();
+      const auto saved = decodeOpenRaster(env.loadBinaryFile(layerFile)) | kdl::value();
       CHECK(saved.layers().size() == 1);
     }
 
@@ -541,14 +541,14 @@ TEST_CASE("PaintSession")
       env.createFile("textures_src", "not a folder");
       CHECK(session.save("wall").is_error());
       CHECK(session.isModified("wall"));
-      CHECK(env.loadFile("textures/wall.tga") == makeTga(8, 4, Blue));
+      CHECK(env.loadBinaryFile("textures/wall.tga") == makeTga(8, 4, Blue));
     }
 
     SECTION("that don't look like the texture are left alone")
     {
       env.createDirectory("textures_src");
       const auto contents = GENERATE_COPY(makeLayers(Green), std::string{"broken"});
-      env.createFile(layerFile, contents);
+      env.createBinaryFile(layerFile, contents);
 
       const auto* paintDocument = session.open("wall") | kdl::value();
       CHECK(paintDocument->layers().size() == 1);
@@ -557,34 +557,34 @@ TEST_CASE("PaintSession")
       session.edit("wall", paintTop);
       CHECK(!session.fileWasChanged("wall"));
       REQUIRE(session.save("wall").is_success());
-      CHECK(env.loadFile(layerFile) == contents);
+      CHECK(env.loadBinaryFile(layerFile) == contents);
 
       // now the file has to be replaced
       session.edit("wall", addLayer);
       CHECK(session.fileWasChanged("wall"));
       REQUIRE(session.save("wall").is_success());
       CHECK(!session.fileWasChanged("wall"));
-      CHECK(env.loadFile("textures_src/wall.ora.bak") == contents);
+      CHECK(env.loadBinaryFile("textures_src/wall.ora.bak") == contents);
     }
 
     SECTION("changed by another program")
     {
       env.createDirectory("textures_src");
-      env.createFile(layerFile, makeLayers(Blue));
+      env.createBinaryFile(layerFile, makeLayers(Blue));
       REQUIRE((session.open("wall") | kdl::value())->layers().size() == 2);
 
       SECTION("before saving")
       {
         session.edit("wall", paintTop);
         CHECK(!session.fileWasChanged("wall"));
-        env.createFile(layerFile, "changed");
+        env.createBinaryFile(layerFile, "changed");
         CHECK(session.fileWasChanged("wall"));
       }
 
       SECTION("together with the texture")
       {
-        env.createFile(layerFile, makeLayers(Green));
-        env.createFile("textures/wall.tga", makeTga(8, 4, Green));
+        env.createBinaryFile(layerFile, makeLayers(Green));
+        env.createFileAtomically("textures/wall.tga", makeTga(8, 4, Green));
         mdl::reloadAssets(document->map());
         processResources();
         CHECK(session.document("wall")->layers().size() == 2);
@@ -630,7 +630,7 @@ TEST_CASE("PaintSession")
       CHECK(!session.isModified("wall"));
       CHECK(session.modifiedMaterials().empty());
       CHECK(!session.fileWasChanged("wall"));
-      CHECK(env.loadFile("textures/wall.tga.bak") == makeTga(8, 4, Blue));
+      CHECK(env.loadBinaryFile("textures/wall.tga.bak") == makeTga(8, 4, Blue));
 
       const auto* paintDocument = session.document("wall");
       session.close("wall");
@@ -660,7 +660,7 @@ TEST_CASE("PaintSession")
     SECTION("notices if the file was changed")
     {
       CHECK(!session.fileWasChanged("wall"));
-      env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+      env.createFileAtomically("textures/wall.tga", makeTga(4, 4, Green));
       CHECK(session.fileWasChanged("wall"));
 
       // reloading keeps the unsaved changes, so the conflict remains
@@ -706,7 +706,7 @@ TEST_CASE("PaintSession")
       processResources();
 
       const auto oldId = wall().textureResource().id();
-      env.createFile("textures/wall.tga", makeTga(8, 4, Green));
+      env.createFileAtomically("textures/wall.tga", makeTga(8, 4, Green));
       mdl::reloadAssets(document->map());
       REQUIRE(!(wall().textureResource().id() == oldId));
 
@@ -727,7 +727,7 @@ TEST_CASE("PaintSession")
     {
       const auto* paintDocument = session.document("wall");
 
-      env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+      env.createFileAtomically("textures/wall.tga", makeTga(4, 4, Green));
       mdl::reloadAssets(document->map());
       processResources();
 
@@ -746,7 +746,7 @@ TEST_CASE("PaintSession")
       session.edit("wall", paintPixel(2, 1, Red));
       processResources();
 
-      env.createFile("textures/wall.tga", makeTga(4, 4, Green));
+      env.createFileAtomically("textures/wall.tga", makeTga(4, 4, Green));
       mdl::reloadAssets(document->map());
       processResources();
       session.edit("wall", paintPixel(7, 1, Red));
@@ -769,7 +769,7 @@ TEST_CASE("PaintSession")
         document->map().assetManager().materialManager().material("wall") == nullptr);
       session.edit("wall", paintPixel(3, 1, Red));
 
-      env.createFile("textures/wall.tga", makeTga(8, 4, Green));
+      env.createFileAtomically("textures/wall.tga", makeTga(8, 4, Green));
       mdl::reloadAssets(document->map());
       processResources();
       CHECK(textures.pixel(wall(), 2, 1) == Red);

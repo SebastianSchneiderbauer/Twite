@@ -49,7 +49,7 @@ TEST_CASE("saveTexture")
   const auto path = env.dir() / "wall.png";
 
   const auto pixels = [&](const std::filesystem::path& name) {
-    const auto data = env.loadFile(name);
+    const auto data = env.loadBinaryFile(name);
     return (img::decodeImage(
               reinterpret_cast<const unsigned char*>(data.data()), data.size())
             | kdl::value())
@@ -70,7 +70,7 @@ TEST_CASE("saveTexture")
     REQUIRE(saveTexture(path, makeImage(20)).is_success());
 
     CHECK(pixels("wall.png") == makeImage(20).pixels);
-    CHECK(env.loadFile("wall.png.bak") == "original");
+    CHECK(env.loadBinaryFile("wall.png.bak") == "original");
     CHECK(env.directoryContents("").size() == 2);
   }
 
@@ -78,7 +78,7 @@ TEST_CASE("saveTexture")
   {
     env.createFile("wall.jpg", "original");
     CHECK(saveTexture(env.dir() / "wall.jpg", makeImage(10)).is_error());
-    CHECK(env.loadFile("wall.jpg") == "original");
+    CHECK(env.loadBinaryFile("wall.jpg") == "original");
     CHECK(env.directoryContents("") == Paths{"wall.jpg"});
 
     CHECK(saveTexture(env.dir() / "missing" / "wall.png", makeImage(10)).is_error());
@@ -91,7 +91,7 @@ TEST_CASE("saveTexture")
     CHECK(saveTexture(path, makeImage(10)).is_error());
     std::filesystem::permissions(path, std::filesystem::perms::owner_all);
 
-    CHECK(env.loadFile("wall.png") == "original");
+    CHECK(env.loadBinaryFile("wall.png") == "original");
     CHECK(env.directoryContents("") == Paths{"wall.png"});
   }
 
@@ -105,7 +105,7 @@ TEST_CASE("saveTexture")
     REQUIRE(saveTexture(path, makeImage(10)).is_success());
     CHECK(std::filesystem::is_symlink(path));
     CHECK(pixels("shared/brick.png") == makeImage(10).pixels);
-    CHECK(env.loadFile("shared/brick.png.bak") == "original");
+    CHECK(env.loadBinaryFile("shared/brick.png.bak") == "original");
   }
 #endif
 }
