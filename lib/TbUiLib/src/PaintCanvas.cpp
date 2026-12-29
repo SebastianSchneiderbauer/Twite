@@ -29,6 +29,7 @@
 #include <QWheelEvent>
 
 #include "paint/PaintDocument.h"
+#include "ui/Spring.h"
 
 #include <algorithm>
 #include <array>
@@ -48,9 +49,6 @@ static_assert(ZoomLevels.back() == PaintCanvas::MaxZoom);
 constexpr auto FitMargin = 16;
 constexpr auto WheelStep = 120;
 
-// A critically damped spring that settles in about 250 ms
-constexpr auto SpringFrequency = 25.0;
-
 QBrush makeCheckerboard()
 {
   constexpr auto size = 8;
@@ -60,17 +58,6 @@ QBrush makeCheckerboard()
   painter.fillRect(0, 0, size, size, QColor{128, 128, 128});
   painter.fillRect(size, size, size, size, QColor{128, 128, 128});
   return QBrush{tile};
-}
-
-void moveOnSpring(
-  double& value, double& velocity, const double target, const double seconds)
-{
-  // The exact solution, so it's stable for any duration
-  const auto distance = value - target;
-  const auto rate = velocity + SpringFrequency * distance;
-  const auto decay = std::exp(-SpringFrequency * seconds);
-  value = target + (distance + rate * seconds) * decay;
-  velocity = (velocity - SpringFrequency * rate * seconds) * decay;
 }
 
 } // namespace

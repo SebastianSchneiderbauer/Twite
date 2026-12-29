@@ -352,6 +352,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartWadEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SpinControl.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Splitter.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Spring.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/StandardShortcut.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SwitchableMapViewContainer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SwitchableTitledPanel.h
