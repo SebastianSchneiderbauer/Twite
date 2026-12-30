@@ -31,6 +31,7 @@
 
 #include "paint/PaintRect.h"
 #include "paint/PaintSelection.h"
+#include "ui/PaintTexture.h"
 
 #include <optional>
 #include <vector>
@@ -98,6 +99,7 @@ private:
   };
 
   const paint::PaintDocument* m_document = nullptr;
+  ShownFrame m_shownFrame;
   QImage m_image;
 
   // The current view follows the target view on a spring
@@ -176,8 +178,17 @@ private:
 public:
   explicit PaintCanvas(QWidget* parent = nullptr);
 
-  /** The document can be null and must outlive its use by this canvas. */
+  /**
+   * The document can be null and must outlive its use by this canvas. Its first frame is
+   * shown until another one is chosen.
+   */
   void setDocument(const paint::PaintDocument* document);
+
+  /**
+   * Chooses what is shown of an animated document. Must be called before
+   * documentDidChange if the frame doesn't exist anymore.
+   */
+  void setShownFrame(const ShownFrame& shownFrame);
 
   /** Must be called when the given pixels of the document or its size have changed. */
   void documentDidChange(const paint::PaintRect& rect);

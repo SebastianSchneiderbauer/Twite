@@ -23,14 +23,12 @@
 #include <QContextMenuEvent>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
-#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPixmap>
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QTimer>
@@ -40,6 +38,7 @@
 #include "paint/PaintImage.h"
 #include "ui/BitmapButton.h"
 #include "ui/ElidedLabel.h"
+#include "ui/PaintThumbnail.h"
 #include "ui/Spring.h"
 #include "ui/ViewConstants.h"
 
@@ -55,42 +54,6 @@ namespace
 constexpr auto ThumbnailSize = 22;
 constexpr auto ShakeSeconds = 0.4;
 constexpr auto HighlightAlpha = 48;
-
-/** The image on a checkerboard, scaled without smoothing like in the canvas. */
-QPixmap makeThumbnail(const paint::PaintImage& image, const double pixelRatio)
-{
-  const auto maxSize = ThumbnailSize * pixelRatio;
-  const auto scale = maxSize / double(std::max(image.width(), image.height()));
-  const auto width = std::max(1, int(image.width() * scale));
-  const auto height = std::max(1, int(image.height() * scale));
-  const auto cellSize = std::max(1, int(4 * pixelRatio));
-
-  auto result = QImage{width, height, QImage::Format_RGB32};
-  for (auto y = 0; y < height; ++y)
-  {
-    for (auto x = 0; x < width; ++x)
-    {
-      const auto color =
-        image.pixel(x * image.width() / width, y * image.height() / height);
-      const auto background = (x / cellSize + y / cellSize) % 2 == 0 ? 153 : 102;
-      const auto blend = [&](const int channel, const int alpha) {
-        return (channel * alpha + background * (255 - alpha)) / 255;
-      };
-      const auto alpha = int(color.get<ColorChannel::a>());
-      result.setPixel(
-        x,
-        y,
-        qRgb(
-          blend(color.get<ColorChannel::r>(), alpha),
-          blend(color.get<ColorChannel::g>(), alpha),
-          blend(color.get<ColorChannel::b>(), alpha)));
-    }
-  }
-
-  auto pixmap = QPixmap::fromImage(result);
-  pixmap.setDevicePixelRatio(pixelRatio);
-  return pixmap;
-}
 
 bool hasReachedTarget(
   const double value, const double velocity, const double target, const double tolerance)
@@ -116,12 +79,13 @@ PaintLayerList::PaintLayerList(QWidget* parent)
 PaintLayerList::~PaintLayerList() = default;
 
 void PaintLayerList::setDocument(
-  const paint::PaintDocument* document, const size_t activeLayer)
+  const paint::PaintDocument* document, const size_t activeLayer, const size_t frame)
 {
   const auto animate =
     document && document == m_document && isVisible() && animationsEnabled();
   m_document = document;
   m_activeLayer = activeLayer;
+  m_frame = frame;
 
   const auto oldCount =
     std::ranges::count_if(m_rows, [](const auto& row) { return !row->leaving; });
@@ -133,9 +97,15 @@ void PaintLayerList::setDocument(
   }
   for (size_t i = 0; i < layerCount(); ++i)
   {
-    const auto& image = m_document->layers()[i].image();
-    const auto it =
-      std::ranges::find_if(m_rows, [&](const auto& row) { return row->image == &image; });
+    const auto& layer = m_document->layers()[i];
+    auto images = std::vector<const paint::PaintImage*>{};
+    for (size_t j = 0; j < layer.frameCount(); ++j)
+    {
+      images.push_back(&layer.image(j));
+    }
+    const auto it = std::ranges::find_if(m_rows, [&](const auto& row) {
+      return std::ranges::find_first_of(row->images, images) != row->images.end();
+    });
 
     // A row that is still leaving turns around if its layer is back
     auto* row = it != m_rows.end() ? it->get() : nullptr;
@@ -143,11 +113,11 @@ void PaintLayerList::setDocument(
     if (!row)
     {
       row = m_rows.emplace_back(createRow()).get();
-      row->image = &image;
       row->index = i;
       row->y = targetY(*row) + RowHeight / 2.0;
       row->opacity = 0.0;
     }
+    row->images = std::move(images);
     row->index = i;
     row->leaving = false;
     updateRow(*row);
@@ -521,7 +491,8 @@ void PaintLayerList::updateRow(Row& row)
     layer.opacity() == 255 ? QString{}
                            : tr("%1%").arg(qRound(layer.opacity() * 100.0 / 255.0)));
   row.opacityLabel->setEnabled(layer.visible());
-  row.thumbnailLabel->setPixmap(makeThumbnail(layer.image(), devicePixelRatioF()));
+  row.thumbnailLabel->setPixmap(
+    makeThumbnail(layer.image(m_frame), ThumbnailSize, devicePixelRatioF()));
 
   const auto blocker = QSignalBlocker{row.hiddenButton};
   row.hiddenButton->setChecked(!layer.visible());

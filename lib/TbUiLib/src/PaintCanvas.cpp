@@ -126,6 +126,7 @@ void PaintCanvas::setDocument(const paint::PaintDocument* document)
   finishStroke();
 
   m_document = document;
+  m_shownFrame = {};
   m_image = QImage{};
   // It belongs to the old document, so it must not fade out over the new one
   m_faceOutline = {};
@@ -137,6 +138,18 @@ void PaintCanvas::setDocument(const paint::PaintDocument* document)
   }
   updateCursor();
   update();
+}
+
+void PaintCanvas::setShownFrame(const ShownFrame& shownFrame)
+{
+  if (shownFrame != m_shownFrame)
+  {
+    m_shownFrame = shownFrame;
+    if (m_document)
+    {
+      documentDidChange(m_document->bounds());
+    }
+  }
 }
 
 void PaintCanvas::documentDidChange(const paint::PaintRect& rect)
@@ -153,13 +166,14 @@ void PaintCanvas::documentDidChange(const paint::PaintRect& rect)
     m_image = QImage{size, QImage::Format_RGBA8888};
   }
 
-  const auto changed = sizeChanged ? m_document->bounds() : rect;
+  const auto changed =
+    sizeChanged ? m_document->bounds() : shownRect(*m_document, rect, m_shownFrame);
   if (changed.empty())
   {
     return;
   }
 
-  const auto pixels = m_document->flatten(changed);
+  const auto pixels = flatten(*m_document, changed, m_shownFrame);
   const auto rowSize = size_t(changed.width) * 4;
   for (auto y = 0; y < changed.height; ++y)
   {

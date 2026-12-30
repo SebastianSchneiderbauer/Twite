@@ -154,6 +154,27 @@ TEST_CASE("PaintCanvas")
     CHECK(canvas.zoom() == Catch::Approx(32.0));
   }
 
+  SECTION("frames")
+  {
+    document.duplicateFrame(0);
+    document.beginStroke(0, 1);
+    document.draw(
+      [](auto& layer) { return layer.setPixel(0, 0, RgbaB{0, 255, 0, 255}); });
+    document.endStroke();
+    CHECK(colorAt(canvas, {0, 0}) == QColor{0, 0, 255});
+
+    canvas.setShownFrame({1});
+    CHECK(colorAt(canvas, {0, 0}) == QColor{0, 255, 0});
+    CHECK(colorAt(canvas, {3, 2}) == QColor{255, 0, 0});
+
+    canvas.setShownFrame({1, 2, 1});
+    CHECK(colorAt(canvas, {2, 1}) == QColor{0, 255, 0});
+    CHECK(colorAt(canvas, {5, 3}) == QColor{255, 0, 0});
+
+    canvas.setDocument(&document);
+    CHECK(colorAt(canvas, {0, 0}) == QColor{0, 0, 255});
+  }
+
   SECTION("zoom levels")
   {
     for (auto i = 0; i < 30; ++i)

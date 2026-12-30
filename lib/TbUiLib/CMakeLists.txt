@@ -129,6 +129,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintLayerList.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintLayerPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToggleButton.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintThumbnail.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToolBar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToolOptions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PopupButton.cpp
@@ -331,6 +332,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintLayerList.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintLayerPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToggleButton.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintThumbnail.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToolBar.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToolOptions.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PopupButton.h

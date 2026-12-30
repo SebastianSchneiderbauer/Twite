@@ -202,6 +202,10 @@ inline auto UvLock = Preference<bool>{"Editor/UV lock", false};
 inline auto GroupBrushesCreatedByTools =
   Preference<bool>{"Editor/Group brushes created by tools", true};
 
+/** Whether the controls for animated textures are available. */
+inline auto AnimatedTextures =
+  Preference<bool>{"Texture editor/Animated textures", false};
+
 inline auto RendererFontPath = Preference<std::filesystem::path>{
   "render/Font name", "fonts/SourceSansPro-Regular.otf"};
 

@@ -60,8 +60,8 @@ public:
 private:
   struct Row
   {
-    // Layers keep their images when they are moved or changed
-    const paint::PaintImage* image = nullptr;
+    // One per frame. Layers keep their images when they are moved or changed
+    std::vector<const paint::PaintImage*> images;
     size_t index = 0;
     bool leaving = false;
 
@@ -87,6 +87,7 @@ private:
 
   const paint::PaintDocument* m_document = nullptr;
   size_t m_activeLayer = 0;
+  size_t m_frame = 0;
 
   std::vector<std::unique_ptr<Row>> m_rows;
   std::optional<Drag> m_drag;
@@ -110,8 +111,10 @@ public:
   /**
    * Shows the current state of the given document. Must be called again after every
    * change to its layers. The document can be null and must outlive its use by this list.
+   * The thumbnails show the given frame.
    */
-  void setDocument(const paint::PaintDocument* document, size_t activeLayer);
+  void setDocument(
+    const paint::PaintDocument* document, size_t activeLayer, size_t frame = 0);
 
   /** The vertical centre of the row to which the given layer belongs. */
   int rowCenter(size_t layer) const;

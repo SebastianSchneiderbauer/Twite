@@ -57,12 +57,12 @@ PaintLayerList& PaintLayerPanel::list()
 }
 
 void PaintLayerPanel::setDocument(
-  const paint::PaintDocument* document, const size_t activeLayer)
+  const paint::PaintDocument* document, const size_t activeLayer, const size_t frame)
 {
   const auto activeLayerChanged = document != m_document || activeLayer != m_activeLayer;
   m_document = document;
   m_activeLayer = activeLayer;
-  m_list->setDocument(document, activeLayer);
+  m_list->setDocument(document, activeLayer, frame);
 
   if (m_document)
   {

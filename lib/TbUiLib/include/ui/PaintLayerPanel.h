@@ -64,7 +64,8 @@ public:
   PaintLayerList& list();
 
   /** See PaintLayerList::setDocument. */
-  void setDocument(const paint::PaintDocument* document, size_t activeLayer);
+  void setDocument(
+    const paint::PaintDocument* document, size_t activeLayer, size_t frame = 0);
 
 signals:
   void layerAdded();
