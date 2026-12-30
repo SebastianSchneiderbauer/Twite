@@ -267,6 +267,13 @@ public:
   /** Reads an image file and starts the import. */
   void startImport(const std::filesystem::path& path);
 
+  /**
+   * Creates all new textures of this game in the given folder on the disk from now on, or
+   * beside the current texture if it's empty. Shows a message in the form if the folder
+   * cannot be used.
+   */
+  void setNewTextureFolder(const std::filesystem::path& folderPath);
+
   /** Whether there is an image on the clipboard and the focus isn't in a text field. */
   bool canPaste() const;
   void paste();
@@ -349,6 +356,10 @@ private:
 
   /** A name in the folder of the current texture. */
   std::string suggestNewName(const std::string& name) const;
+
+  /** Offers the folder of the given material, and the one that the user chose. */
+  void updateFormFolders(const std::string& materialName);
+  void chooseNewTextureFolder();
   void updateForm();
   void updateFormFaces();
   void updateFormMessage();

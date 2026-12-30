@@ -90,6 +90,7 @@ private:
 
   QFormLayout* m_fieldLayout = nullptr;
   QLineEdit* m_nameEdit = nullptr;
+  QComboBox* m_folderComboBox = nullptr;
   QComboBox* m_partComboBox = nullptr;
   QComboBox* m_sizeComboBox = nullptr;
   QComboBox* m_cropComboBox = nullptr;
@@ -101,6 +102,10 @@ private:
   QComboBox* m_facesComboBox = nullptr;
   QLabel* m_messageLabel = nullptr;
   QPushButton* m_acceptButton = nullptr;
+
+  // The folder of the current texture, and the one that the user chose instead
+  std::string m_currentFolder;
+  std::optional<std::string> m_chosenFolder;
 
   // Only used for an import
   TextureSize m_imageSize = {0, 0};
@@ -116,14 +121,25 @@ public:
   explicit NewTextureForm(QWidget* parent = nullptr);
 
   Mode mode() const;
+
+  /** The full name of the material, including the folder. */
   std::string name() const;
+
+  /** The folder in which the texture is created, or an empty string for the root. */
+  const std::string& folder() const;
+
+  /**
+   * Sets the folder of the current texture, and the folder that the user chose for all
+   * new textures, if any. The latter is used if it's given.
+   */
+  void setFolders(std::string currentFolder, std::optional<std::string> chosenFolder);
 
   /** Returns nothing if the size is invalid. */
   std::optional<TextureSize> textureSize() const;
 
   TextureFaces faces() const;
 
-  /** Suggests a name, selects the part after the folder and takes the focus. */
+  /** Suggests a name without its folder, selects it and takes the focus. */
   void start(Mode mode, const std::string& name);
 
   /**
@@ -161,6 +177,12 @@ public:
   void setError(const QString& error);
 
 signals:
+  /** The user wants to choose another folder for all new textures. */
+  void chooseFolderRequested();
+
+  /** New textures should go to the folder of the current texture again. */
+  void currentFolderRequested();
+
   void textureChanged();
   void importOptionsChanged();
   void accepted();
@@ -173,6 +195,7 @@ protected:
 private:
   void createGui();
   void setSizes(const std::vector<TextureSize>& sizes, const TextureSize& size);
+  void updateFolders();
   void updateImportOptions();
   void updateFacesRow();
   void accept();

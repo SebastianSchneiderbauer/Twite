@@ -1287,7 +1287,55 @@ TEST_CASE("TextureEditor")
         CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
 
         editor.startNew();
-        CHECK(nameEdit->text() == "base/new");
+        CHECK(nameEdit->text() == "new");
+        CHECK(form->name() == "base/new");
+      }
+
+      SECTION("in the folder that the user chose")
+      {
+        auto* folderBox = editor.findChild<QComboBox*>("NewTextureForm_Folder");
+        auto* messageLabel = editor.findChild<QLabel*>("NewTextureForm_Message");
+        CHECK(folderBox->count() == 2);
+        CHECK(form->folder().empty());
+
+        nameEdit->setText("panel");
+        editor.setNewTextureFolder(env.dir() / "textures/metal");
+        CHECK(folderBox->count() == 3);
+        CHECK(folderBox->currentText() == "metal");
+        CHECK(nameEdit->text() == "panel");
+        button->click();
+        CHECK(env.fileExists("textures/metal/panel.tga"));
+        CHECK(editor.materialName() == "metal/panel");
+
+        // Everything new goes there, whatever is shown
+        map.setCurrentMaterialName("wall");
+        editor.startNew();
+        CHECK(form->name() == "metal/new");
+        editor.startFork();
+        CHECK(form->name() == "metal/wall");
+        button->click();
+        CHECK(env.fileExists("textures/metal/wall.tga"));
+        CHECK(editor.materialName() == "metal/wall");
+        editor.startFork();
+        CHECK(form->name() == "metal/wall_2");
+
+        // A folder that cannot be used changes nothing
+        editor.setNewTextureFolder(env.dir());
+        CHECK(messageLabel->text().contains("inside of"));
+        CHECK(form->folder() == "metal");
+        CHECK(button->isEnabled());
+
+        // The textures folder itself can be chosen, too
+        editor.setNewTextureFolder(env.dir() / "textures");
+        CHECK(folderBox->count() == 3);
+        CHECK(form->name() == "wall_2");
+        CHECK(!messageLabel->isVisible());
+
+        // Back to the folder of the current texture
+        folderBox->setCurrentIndex(0);
+        emit folderBox->activated(0);
+        CHECK(folderBox->count() == 2);
+        CHECK(form->folder() == "metal");
       }
 
       SECTION("checks the size")

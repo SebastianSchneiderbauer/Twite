@@ -24,6 +24,7 @@
 #include <QDataStream>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFileDialog>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIODevice>
@@ -43,11 +44,15 @@
 
 #include "base/Logger.h"
 #include "base/PreferenceManager.h"
+#include "fs/DiskIO.h"
+#include "fs/PathInfo.h"
 #include "gl/Material.h"
 #include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
+#include "mdl/GameConfig.h"
+#include "mdl/GameInfo.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Assets.h"
 #include "mdl/Map_FaceTexture.h"
@@ -72,6 +77,7 @@
 #include "ui/PaintSession.h"
 #include "ui/PaintToggleButton.h"
 #include "ui/PaintToolOptions.h"
+#include "ui/QPathUtils.h"
 #include "ui/ReadImage.h"
 #include "ui/SlidePanel.h"
 #include "ui/TextureTabBar.h"
@@ -101,6 +107,18 @@ constexpr auto PaletteHeight = 4 * PaletteCellSize;
 
 // Selecting the whole map shouldn't open hundreds of tabs
 constexpr auto MaxSelectedMaterials = size_t(12);
+
+// Stands for the textures folder itself, because no value means that none was chosen
+constexpr auto RootName = ".";
+
+/** The folder for new textures, relative to the textures folder. */
+Preference<std::filesystem::path> newTextureFolderPreference(const mdl::Map& map)
+{
+  return {
+    std::filesystem::path{"Games"} / map.gameInfo().gameConfig.name
+      / "New Texture Folder",
+    {}};
+}
 
 RgbaB toRgba(const QColor& color)
 {
@@ -446,10 +464,10 @@ void TextureEditor::startFork()
   {
     // The form can take the focus only when it's open
     m_newTexturePanel->setOpen(true);
+    updateFormFolders(m_materialName);
     m_newTextureForm->start(
-      NewTextureForm::Mode::Copy, suggestCopyName(m_materialName, [&](const auto& name) {
-        return materialExists(name);
-      }));
+      NewTextureForm::Mode::Copy,
+      suggestNewName(m_materialName.substr(m_materialName.rfind('/') + 1)));
     updateForm();
   }
 }
@@ -457,6 +475,7 @@ void TextureEditor::startFork()
 void TextureEditor::startNew()
 {
   m_newTexturePanel->setOpen(true);
+  updateFormFolders(m_lastMaterialName);
   m_newTextureForm->start(NewTextureForm::Mode::Blank, suggestNewName("new"));
   updateForm();
 }
@@ -476,6 +495,7 @@ void TextureEditor::startImport(NamedImage image)
     }
   }
   m_newTexturePanel->setOpen(true);
+  updateFormFolders(m_lastMaterialName);
   m_newTextureForm->startImport(
     suggestNewName(image.name),
     {image.image.width(), image.image.height()},
@@ -491,6 +511,31 @@ void TextureEditor::startImport(const std::filesystem::path& path)
     | kdl::transform([&](NamedImage image) { startImport(std::move(image)); })
     | kdl::transform_error(
       [&](const auto& e) { emit importFailed(QString::fromStdString(e.msg)); });
+}
+
+void TextureEditor::setNewTextureFolder(const std::filesystem::path& folderPath)
+{
+  const auto save = [&](const std::filesystem::path& folder) {
+    auto& prefs = PreferenceManager::instance();
+    prefs.set(newTextureFolderPreference(m_document.map()), folder);
+    prefs.saveChanges();
+    updateFormFolders(
+      m_newTextureForm->mode() == NewTextureForm::Mode::Copy ? m_materialName
+                                                             : m_lastMaterialName);
+  };
+
+  if (folderPath.empty())
+  {
+    save({});
+    return;
+  }
+
+  m_document.map().assetManager().newTextureFolder(folderPath)
+    | kdl::transform(
+      [&](const auto& folder) { save(folder.empty() ? std::string{RootName} : folder); })
+    | kdl::transform_error(
+      // The previous folder is still used, so the form can be accepted
+      [&](const auto& e) { m_newTextureForm->setHint(QString::fromStdString(e.msg)); });
 }
 
 bool TextureEditor::canPaste() const
@@ -984,6 +1029,14 @@ void TextureEditor::createGui()
   connect(
     m_newTextureForm, &NewTextureForm::accepted, this, &TextureEditor::createTexture);
   connect(m_newTextureForm, &NewTextureForm::cancelled, this, &TextureEditor::closeForm);
+  connect(
+    m_newTextureForm,
+    &NewTextureForm::chooseFolderRequested,
+    this,
+    &TextureEditor::chooseNewTextureFolder);
+  connect(m_newTextureForm, &NewTextureForm::currentFolderRequested, this, [&]() {
+    setNewTextureFolder({});
+  });
 
   connect(m_tilesButton, &QToolButton::toggled, this, [&](const bool checked) {
     m_canvas->finishStroke();
@@ -1869,13 +1922,46 @@ bool TextureEditor::materialExists(const std::string& materialName) const
 
 std::string TextureEditor::suggestNewName(const std::string& name) const
 {
+  const auto& folder = m_newTextureForm->folder();
+  const auto isTaken = [&](const auto& newName) {
+    return materialExists(folder.empty() ? newName : folder + "/" + newName);
+  };
+  return isTaken(name) ? suggestCopyName(name, isTaken) : name;
+}
+
+void TextureEditor::updateFormFolders(const std::string& materialName)
+{
   // Textures that belong together are usually in the same folder
-  const auto folderLength = m_lastMaterialName.rfind('/') + 1;
-  const auto fullName = m_lastMaterialName.substr(0, folderLength) + name;
-  return materialExists(fullName)
-           ? suggestCopyName(
-               fullName, [&](const auto& copyName) { return materialExists(copyName); })
-           : fullName;
+  const auto separator = materialName.rfind('/');
+  auto currentFolder =
+    separator != std::string::npos ? materialName.substr(0, separator) : std::string{};
+
+  const auto chosenFolder =
+    pref(newTextureFolderPreference(m_document.map())).generic_string();
+  m_newTextureForm->setFolders(
+    std::move(currentFolder),
+    chosenFolder.empty()       ? std::nullopt
+    : chosenFolder == RootName ? std::optional{std::string{}}
+                               : std::optional{chosenFolder});
+}
+
+void TextureEditor::chooseNewTextureFolder()
+{
+  m_document.map().assetManager().newTextureRootPath()
+    | kdl::transform([&](const auto& rootPath) {
+        const auto folderPath = rootPath / m_newTextureForm->folder();
+        const auto startPath = fs::Disk::pathInfo(folderPath) == fs::PathInfo::Directory
+                                 ? folderPath
+                                 : rootPath;
+        const auto path = QFileDialog::getExistingDirectory(
+          this, tr("Folder for New Textures"), pathAsQString(startPath));
+        if (!path.isEmpty())
+        {
+          setNewTextureFolder(pathFromQString(path));
+        }
+      })
+    | kdl::transform_error(
+      [&](const auto& e) { m_newTextureForm->setError(QString::fromStdString(e.msg)); });
 }
 
 void TextureEditor::updateForm()

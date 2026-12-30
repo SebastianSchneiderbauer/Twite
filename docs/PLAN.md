@@ -231,7 +231,7 @@ The files come first, without any user interface, because a mistake here could d
   - The layers are used only if they look exactly like the texture. Otherwise the texture wins, a warning appears in the console, and saving asks before it replaces the layers.
   - Groups are resolved into their layers. Files with blend modes or translucent groups open without layers, because saving would lose those.
   - Files from Krita and GIMP themselves are still untested.
-- [x] **Fork.** Copy the texture under a new name as a PNG, or as a TGA if the game only loads that, and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures. The copy goes to the last enabled mod, or to the game’s own folder.
+- [x] **Fork.** Copy the texture under a new name as a PNG, or as a TGA if the game only loads that, and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures. The copy goes to the last enabled mod, or to the game’s own folder. Within its textures, new textures go beside the current one until the user chooses a folder in the form. The app remembers that folder for each game.
   - Unsaved strokes move to the copy with their undo history, and the original returns to its file.
   - The shipped profiles for Quake, Hexen 2 and Half-Life load no image files at all, so Fork refuses there and says why. Forks from a WAD work in profiles that list `.png` or `.tga` as well. The other games need the WAD writer or one for their own format.
   - A fork of a Quake 3 shader material copies only the image that the editor shows, not the shader.
