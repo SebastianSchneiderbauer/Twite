@@ -42,6 +42,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Contracts.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ControlListBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CrashDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/CopiedPixels.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CrashReporter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CrossFade.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CurrentGameIndicator.cpp
@@ -246,6 +247,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Contracts.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ControlListBox.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CrashDialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CopiedPixels.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CrashReporter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CrossFade.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CurrentGameIndicator.h

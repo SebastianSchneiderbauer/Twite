@@ -65,6 +65,7 @@
 #include "ui/AnimationPanel.h"
 #include "ui/ColorButton.h"
 #include "ui/ColorTable.h"
+#include "ui/CopiedPixels.h"
 #include "ui/CrossFade.h"
 #include "ui/ElidedLabel.h"
 #include "ui/ImportPreview.h"
@@ -306,15 +307,12 @@ PaintTool TextureEditor::tool() const
 void TextureEditor::setTool(const PaintTool tool)
 {
   m_toolBar->setTool(tool);
-  if (tool != PaintTool::Select)
-  {
-    setSelection({});
-  }
   if (tool != PaintTool::Eyedropper)
   {
     m_previousTool = tool;
   }
   m_toolOptions->setTool(tool);
+  m_canvas->setSelectionHandlesVisible(tool == PaintTool::Select);
   updateBrushPreview();
 }
 
@@ -378,6 +376,7 @@ void TextureEditor::setActiveLayer(const size_t layer)
     m_canvas->finishStroke();
     m_replaceableStep = std::nullopt;
     m_selection.release();
+    updateSelection();
     m_activeLayer = layer;
     m_activeImage = &document->layers()[layer].image(m_currentFrame);
     updateLayers();
@@ -398,6 +397,7 @@ void TextureEditor::setCurrentFrame(const size_t frame)
     m_canvas->finishStroke();
     m_replaceableStep = std::nullopt;
     m_selection.release();
+    updateSelection();
     m_currentFrame = frame;
     m_activeImage = &document->layers()[m_activeLayer].image(frame);
     showFrame();
@@ -449,7 +449,40 @@ void TextureEditor::selectAll()
   {
     m_canvas->finishStroke();
     setTool(PaintTool::Select);
-    setSelection(document->bounds());
+    setSelection(paint::PaintMask{document->bounds()});
+  }
+}
+
+bool TextureEditor::canCopy() const
+{
+  return paintDocument() && !isImporting() && !m_selection.mask().empty()
+         && !hasTextFocus();
+}
+
+void TextureEditor::copy()
+{
+  if (canCopy())
+  {
+    m_canvas->finishStroke();
+    const auto& image = paintDocument()->layers()[m_activeLayer].image(m_currentFrame);
+    if (const auto pixels = m_selection.copy(image, m_tilesButton->isChecked()))
+    {
+      QGuiApplication::clipboard()->setMimeData(createMimeData(*pixels).release());
+    }
+  }
+}
+
+void TextureEditor::cut()
+{
+  if (canCopy())
+  {
+    m_canvas->finishStroke();
+    setPlaying(false);
+    if (canDrawOnActiveLayer())
+    {
+      copy();
+      eraseSelection();
+    }
   }
 }
 
@@ -541,14 +574,23 @@ void TextureEditor::setNewTextureFolder(const std::filesystem::path& folderPath)
 bool TextureEditor::canPaste() const
 {
   const auto* mimeData = QGuiApplication::clipboard()->mimeData();
-  return mimeData && hasImage(*mimeData) && !m_newTextureForm->isAncestorOf(focusWidget())
-         && !qobject_cast<QLineEdit*>(focusWidget());
+  return mimeData && (hasCopiedPixels(*mimeData) || hasImage(*mimeData))
+         && !hasTextFocus();
 }
 
 void TextureEditor::paste()
 {
   if (canPaste())
   {
+    if (paintDocument() && !isImporting())
+    {
+      if (auto pixels = readCopiedPixels(*QGuiApplication::clipboard()->mimeData()))
+      {
+        pastePixels(std::move(*pixels));
+        return;
+      }
+    }
+
     readImage(*QGuiApplication::clipboard()->mimeData())
       | kdl::transform([&](NamedImage image) { startImport(std::move(image)); })
       | kdl::transform_error(
@@ -1040,7 +1082,11 @@ void TextureEditor::createGui()
 
   connect(m_tilesButton, &QToolButton::toggled, this, [&](const bool checked) {
     m_canvas->finishStroke();
-    setSelection({});
+    if (const auto* paintDocument = this->paintDocument())
+    {
+      // It can cross the edges only while the texture is repeated
+      setSelection(clampMask(m_selection.mask(), paintDocument->bounds(), !checked));
+    }
     m_canvas->setTiled(checked);
   });
   for (auto* button : {m_mirrorXButton, m_mirrorYButton})
@@ -1201,9 +1247,10 @@ void TextureEditor::connectObservers()
       updateTabs();
       if (&changedDocument == paintDocument())
       {
-        if (!m_isEditingSelection)
+        if (!m_isEditingSelection && !changedDocument.strokeActive())
         {
           m_selection.release();
+          updateSelection();
         }
         if (!changedDocument.strokeActive())
         {
@@ -2235,15 +2282,53 @@ bool TextureEditor::drawShape(const QPoint& pixel)
     }
     return document.redraw([&](auto& image) {
       const auto shape = rectBetween(m_strokeStart, end);
-      return m_toolBar->rectangleFilled()
-               ? image.fillRect(shape, strokeColor(), strokeOptions())
-               : image.drawRect(shape, strokeColor(), strokeOptions());
+      return paint::drawTranslucent(
+        image,
+        strokeColor(),
+        m_toolOptions->brush(PaintTool::Rectangle).opacity,
+        [&](auto& target, const auto& color) {
+          return m_toolBar->rectangleFilled()
+                   ? target.fillRect(shape, color, strokeOptions())
+                   : target.drawRect(shape, color, strokeOptions());
+        });
     });
   });
   return !rect.empty();
 }
 
-void TextureEditor::setSelection(const paint::PaintRect& selection)
+bool TextureEditor::hasTextFocus() const
+{
+  return m_newTextureForm->isAncestorOf(focusWidget())
+         || qobject_cast<QLineEdit*>(focusWidget());
+}
+
+void TextureEditor::pastePixels(paint::CopiedPixels pixels)
+{
+  m_canvas->finishStroke();
+  setPlaying(false);
+  if (canDrawOnActiveLayer())
+  {
+    // At the same position, but within the texture, which can be smaller
+    const auto* document = paintDocument();
+    pixels.x =
+      std::clamp(pixels.x, 0, std::max(0, document->width() - pixels.image.width()));
+    pixels.y =
+      std::clamp(pixels.y, 0, std::max(0, document->height() - pixels.image.height()));
+
+    m_replaceableStep = std::nullopt;
+    setTool(PaintTool::Select);
+    editSelection([&](auto& doc) {
+      doc.beginStroke(m_activeLayer, m_currentFrame);
+      const auto rect = m_selection.paste(doc, pixels, m_tilesButton->isChecked());
+      doc.endStroke();
+      return rect;
+    });
+    updateSelection();
+    m_canvas->setFocus();
+  }
+}
+
+void TextureEditor::setSelection(const paint::PaintMask& selection)
 {
   m_selection.select(selection);
   updateSelection();
@@ -2251,8 +2336,26 @@ void TextureEditor::setSelection(const paint::PaintRect& selection)
 
 void TextureEditor::updateSelection()
 {
-  m_canvas->setSelection(m_selection.shape());
-  m_toolOptions->setHasSelection(!m_selection.shape().empty());
+  const auto hadSelection = m_hasSelection;
+  m_hasSelection = !m_selection.shape().empty();
+  m_canvas->setSelection(
+    m_selection.shape(),
+    m_selection.isBox() ? std::nullopt : std::optional{m_selection.mask()});
+  m_toolOptions->setHasSelection(m_hasSelection);
+  if (m_hasSelection != hadSelection)
+  {
+    // The user can copy now, or not anymore
+    emit undoStateChanged();
+  }
+}
+
+std::optional<paint::PaintMask> TextureEditor::strokeClip() const
+{
+  return m_selection.shape().empty() ? std::nullopt
+                                     : std::optional{clampMask(
+                                         m_selection.mask(),
+                                         paintDocument()->bounds(),
+                                         m_tilesButton->isChecked())};
 }
 
 void TextureEditor::updateBrushPreview()
@@ -2315,10 +2418,11 @@ void TextureEditor::eraseSelection()
     m_replaceableStep = std::nullopt;
     editSelection([&](auto& document) {
       document.beginStroke(m_activeLayer, m_currentFrame);
-      const auto rect = m_selection.erase(document);
+      const auto rect = m_selection.erase(document, m_tilesButton->isChecked());
       document.endStroke();
       return rect;
     });
+    updateSelection();
   }
 }
 
@@ -2331,6 +2435,25 @@ bool TextureEditor::handleSelectionKey(QKeyEvent* event)
     m_selection.rect().empty() || m_canvas->strokeActive()
     || (modifiers != Qt::NoModifier && modifiers != Qt::ShiftModifier))
   {
+    return false;
+  }
+
+  switch (event->key())
+  {
+  case Qt::Key_Delete:
+  case Qt::Key_Backspace:
+    eraseSelection();
+    return true;
+  case Qt::Key_Escape:
+    setSelection({});
+    return true;
+  default:
+    break;
+  }
+
+  if (tool() != PaintTool::Select)
+  {
+    // The other tools only draw within the selection
     return false;
   }
 
@@ -2348,13 +2471,6 @@ bool TextureEditor::handleSelectionKey(QKeyEvent* event)
     return true;
   case Qt::Key_Down:
     moveSelection(0, distance);
-    return true;
-  case Qt::Key_Delete:
-  case Qt::Key_Backspace:
-    eraseSelection();
-    return true;
-  case Qt::Key_Escape:
-    setSelection({});
     return true;
   default:
     return false;
@@ -2423,12 +2539,18 @@ void TextureEditor::startStroke(const QPoint& pixel)
   {
     const auto bounds = paintDocument()->bounds();
     const auto wrap = m_tilesButton->isChecked();
-    m_selectionBeforeStroke = m_selection.rect();
-    m_movesSelection = m_selection.contains(pixel.x(), pixel.y(), bounds, wrap);
+    m_selectionBeforeStroke = m_selection.mask();
+    m_addsToSelection = bool(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
+    m_shiftWasReleased = !m_addsToSelection;
+    m_movesSelection =
+      !m_addsToSelection && m_selection.contains(pixel.x(), pixel.y(), bounds, wrap);
     if (!m_movesSelection)
     {
-      // A click that doesn't become a drag only removes the selection
-      setSelection({});
+      if (!m_addsToSelection)
+      {
+        // A click that doesn't become a drag only removes the selection
+        setSelection({});
+      }
       return;
     }
   }
@@ -2440,8 +2562,14 @@ void TextureEditor::startStroke(const QPoint& pixel)
   }
 
   m_replaceableStep = std::nullopt;
+  if (m_strokeTool != PaintTool::Select)
+  {
+    m_selection.release();
+    updateSelection();
+  }
+  const auto clip = m_strokeTool != PaintTool::Select ? strokeClip() : std::nullopt;
   editSelection([&](auto& document) {
-    document.beginStroke(m_activeLayer, m_currentFrame);
+    document.beginStroke(m_activeLayer, m_currentFrame, clip);
     return paint::PaintRect{};
   });
 
@@ -2461,17 +2589,21 @@ void TextureEditor::startStroke(const QPoint& pixel)
     m_strokeUsedColor = drawShape(pixel);
     break;
   case PaintTool::Fill:
-    m_strokeUsedColor =
-      !m_paintSession
-         .edit(
-           m_materialName,
-           [&](auto& document) {
-             return document.draw([&](auto& image) {
-               return image.floodFill(
-                 pixel.x(), pixel.y(), toRgba(m_color), 0, strokeOptions());
-             });
-           })
-         .empty();
+    m_strokeUsedColor = !m_paintSession
+                           .edit(
+                             m_materialName,
+                             [&](auto& document) {
+                               return document.draw([&](auto& image) {
+                                 return image.floodFill(
+                                   pixel.x(),
+                                   pixel.y(),
+                                   toRgba(m_color),
+                                   0,
+                                   strokeOptions(),
+                                   clip ? &*clip : nullptr);
+                               });
+                             })
+                           .empty();
     break;
   case PaintTool::Select:
   case PaintTool::Eyedropper:
@@ -2512,8 +2644,10 @@ void TextureEditor::continueStroke(const QPoint&, const QPoint& to)
     }
     else
     {
+      m_shiftWasReleased =
+        m_shiftWasReleased || !(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
       const auto* document = paintDocument();
-      auto rect = rectBetween(m_strokeStart, shapeEnd(to));
+      auto rect = rectBetween(m_strokeStart, m_shiftWasReleased ? shapeEnd(to) : to);
       if (m_tilesButton->isChecked())
       {
         // The drag can start on a copy, but the selection belongs to the texture itself
@@ -2522,7 +2656,14 @@ void TextureEditor::continueStroke(const QPoint&, const QPoint& to)
         rect.y +=
           paint::wrapPosition(m_strokeStart.y(), document->height()) - m_strokeStart.y();
       }
-      setSelection(paint::intersect(rect, document->bounds()));
+      const auto added = paint::PaintMask{paint::intersect(rect, document->bounds())};
+      setSelection(
+        m_addsToSelection
+          ? merge(
+              clampMask(
+                m_selectionBeforeStroke, document->bounds(), m_tilesButton->isChecked()),
+              added)
+          : added);
     }
     break;
   case PaintTool::Eyedropper:

@@ -529,6 +529,33 @@ TEST_CASE("PaintCanvas")
       CHECK(reshapeStarted.empty());
     }
 
+    SECTION("are only there while the selection can be changed")
+    {
+      const auto withHandles = canvas.grab().toImage();
+      canvas.setSelectionHandlesVisible(false);
+      CHECK(canvas.grab().toImage() != withHandles);
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, pixels(10, 4));
+      CHECK(reshapeStarted.empty());
+      CHECK(started.size() == 1);
+    }
+
+    SECTION("don't belong to the line around the selected pixels")
+    {
+      canvas.setSelectionHandlesVisible(false);
+      const auto box = canvas.grab().toImage();
+      const auto rect = paint::PaintRect{4, 2, 6, 4};
+      canvas.setSelection(
+        paint::SelectionShape{rect},
+        paint::PaintMask{rect, [](const int x, const int y) { return x < 6 || y < 4; }});
+      const auto corner = canvas.grab().toImage();
+
+      // The line goes around the missing corner
+      const auto inside = QRect{pixels(6, 4) - QPoint{3, 3}, QSize{7, 7}};
+      const auto outside = QRect{pixels(10, 6) - QPoint{3, 3}, QSize{7, 7}};
+      CHECK(corner.copy(inside) != box.copy(inside));
+      CHECK(corner.copy(outside) != box.copy(outside));
+    }
+
     SECTION("disappear with the selection")
     {
       canvas.setSelection({});

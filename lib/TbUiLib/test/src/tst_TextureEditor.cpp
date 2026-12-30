@@ -1626,6 +1626,13 @@ TEST_CASE("TextureEditor")
           CHECK(pixelOf(5, 2) != oldPixel);
           CHECK(pixelOf(5, 2) != green);
 
+          editor.setTool(PaintTool::Rectangle);
+          CHECK(!editor.findChild<QWidget*>("PaintToolOptions_Size")->isVisible());
+          const auto corner = pixelOf(6, 1);
+          drag({{6, 1}, {7, 2}});
+          CHECK(pixelOf(6, 1) != corner);
+          CHECK(pixelOf(6, 1) != green);
+
           options->setBrush(PaintTool::Eraser, {3, 100});
           QTest::keyClick(&canvas, Qt::Key_E);
           drag({{2, 2}});
@@ -1722,13 +1729,113 @@ TEST_CASE("TextureEditor")
             editor.selectAll();
             CHECK(editor.selection() == session.document("wall")->bounds());
             editor.setTool(PaintTool::Pencil);
+            CHECK(!editor.selection().empty());
+            QTest::keyClick(&canvas, Qt::Key_Escape);
             CHECK(editor.selection().empty());
+          }
+
+          SECTION("and draw only within it")
+          {
+            const auto outside = pixelOf(3, 1);
+            editor.setTool(PaintTool::Line);
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+            drag({{0, 1}, {5, 1}});
+            CHECK(pixelOf(1, 1) == green);
+            CHECK(pixelOf(3, 1) == outside);
+
+            editor.setColor(QColor{255, 0, 255});
+            editor.setTool(PaintTool::Fill);
+            drag({{0, 1}});
+            CHECK(pixelOf(1, 1) == RgbaB{255, 0, 255, 255});
+            CHECK(pixelOf(2, 1) == outside);
+
+            // Strokes that start outside of it do nothing
+            drag({{4, 2}});
+            CHECK(pixelOf(4, 2) == before);
+
+            editor.setTool(PaintTool::Select);
+            drag({{0, 0}, {1, 0}});
+            CHECK(pixelOf(2, 1) == RgbaB{255, 0, 255, 255});
+          }
+
+          SECTION("and add to it with the shift key")
+          {
+            const auto press = [&](const int x, const int y) {
+              QTest::mousePress(
+                &canvas, Qt::LeftButton, Qt::ShiftModifier, positionOf(canvas, x, y));
+            };
+            const auto release = [&](const int x, const int y) {
+              QTest::mouseRelease(
+                &canvas, Qt::LeftButton, Qt::ShiftModifier, positionOf(canvas, x, y));
+            };
+
+            press(5, 1);
+            emit canvas.strokeContinued(QPoint{5, 1}, QPoint{6, 3});
+            release(6, 3);
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 7, 4});
+
+            editor.setTool(PaintTool::Rectangle);
+            QTest::keyClick(&canvas, Qt::Key_R);
+            drag({{0, 0}, {7, 3}});
+            CHECK(pixelOf(1, 1) == green);
+            CHECK(pixelOf(4, 1) != green);
+            CHECK(pixelOf(5, 1) == green);
+            CHECK(pixelOf(6, 3) == green);
+          }
+
+          SECTION("and copy")
+          {
+            auto* clipboard = QGuiApplication::clipboard();
+            editor.setTool(PaintTool::Pencil);
+            REQUIRE(editor.canCopy());
+            editor.copy();
+            CHECK(clipboard->image().size() == QSize{2, 2});
+            CHECK(clipboard->image().pixelColor(0, 0) == QColor{0, 255, 0});
+
+            SECTION("and paste into the same texture")
+            {
+              QTest::keyClick(&canvas, Qt::Key_Escape);
+              CHECK(!editor.canCopy());
+              CHECK(editor.canPaste());
+              editor.paste();
+              CHECK(editor.tool() == PaintTool::Select);
+              CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+
+              // The copy moves, and what it covered stays
+              drag({{0, 0}, {4, 0}});
+              CHECK(pixelOf(4, 0) == green);
+              CHECK(pixelOf(0, 0) == green);
+              editor.undo();
+              CHECK(pixelOf(4, 0) != green);
+            }
+
+            SECTION("and paste into another texture")
+            {
+              editor.openMaterial("floor");
+              CHECK(editor.selection().empty());
+              editor.paste();
+              CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+              CHECK(
+                session.document("floor")->layers().front().image().pixel(0, 0) == green);
+              editor.undo();
+              CHECK(!session.isModified("floor"));
+            }
+
+            SECTION("and cut")
+            {
+              editor.cut();
+              CHECK(pixelOf(0, 0) == RgbaB{0, 0, 0, 0});
+              editor.paste();
+              CHECK(pixelOf(0, 0) == green);
+            }
+            clipboard->clear();
           }
 
           SECTION("and move over the edges of a repeated texture")
           {
             editor.findChild<QToolButton*>("TextureEditor_Tiles")->click();
-            CHECK(editor.selection().empty());
+            CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});
+            QTest::keyClick(&canvas, Qt::Key_Escape);
             const auto width = session.document("wall")->width();
             drag({{width, 0}, {width + 1, 1}});
             CHECK(editor.selection() == paint::PaintRect{0, 0, 2, 2});

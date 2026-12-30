@@ -41,7 +41,7 @@ class PaintToolOptions : public QWidget
 private:
   PaintTool m_tool = PaintTool::Pencil;
 
-  // The line tool uses the brush of the pencil
+  // Lines use the brush of the pencil, and rectangles use its opacity
   paint::Brush m_pencil;
   paint::Brush m_eraser;
 
@@ -59,7 +59,8 @@ private:
   QWidget* m_selectionButtons = nullptr;
 
   // Hidden if there isn't enough space
-  std::vector<QWidget*> m_brushTexts;
+  QWidget* m_sizeText = nullptr;
+  QWidget* m_opacityText = nullptr;
   QWidget* m_selectionHint = nullptr;
 
 public:
@@ -95,6 +96,7 @@ private:
   void createGui();
   paint::Brush& currentBrush();
   void updateBrushControls();
+  void updateVisibleControls();
 };
 
 } // namespace tb::ui

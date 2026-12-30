@@ -270,10 +270,16 @@ QPolygonF PaintCanvas::faceOutline() const
   return m_faceOutlineFade.visible ? m_faceOutline : QPolygonF{};
 }
 
-void PaintCanvas::setSelection(const paint::SelectionShape& shape)
+void PaintCanvas::setSelection(
+  const paint::SelectionShape& shape, std::optional<paint::PaintMask> mask)
 {
   if (!shape.empty())
   {
+    if (mask && !(m_selectionMask && m_selectionMask->hasSameShape(*mask)))
+    {
+      m_selectionOutline = mask->outline();
+    }
+    m_selectionMask = std::move(mask);
     m_selectionShape = shape;
     if (m_handleDrag && m_tiles.visible && !m_image.isNull())
     {
@@ -285,6 +291,12 @@ void PaintCanvas::setSelection(const paint::SelectionShape& shape)
         align(shape.centerX, m_handleDrag->newShape.centerX, m_image.width());
       m_selectionShape.centerY =
         align(shape.centerY, m_handleDrag->newShape.centerY, m_image.height());
+      if (m_selectionMask)
+      {
+        m_selectionMask = m_selectionMask->translated(
+          int(std::lround(m_selectionShape.centerX - shape.centerX)),
+          int(std::lround(m_selectionShape.centerY - shape.centerY)));
+      }
     }
   }
   if (m_selection.visible == shape.empty())
@@ -294,6 +306,17 @@ void PaintCanvas::setSelection(const paint::SelectionShape& shape)
   updateCursor();
   updateBrushPixel();
   update();
+}
+
+void PaintCanvas::setSelectionHandlesVisible(const bool visible)
+{
+  if (visible != m_selectionHandlesVisible)
+  {
+    m_selectionHandlesVisible = visible;
+    updateCursor();
+    updateBrushPixel();
+    update();
+  }
 }
 
 void PaintCanvas::setBrushPreview(std::optional<BrushPreview> preview)
@@ -556,18 +579,13 @@ void PaintCanvas::paintSelection(QPainter& painter) const
   {
     for (auto x = -copies; x <= copies; ++x)
     {
-      const auto offset = QPoint{x * m_image.width(), y * m_image.height()};
-      const auto frame = selectionFrame(offset);
-      // Dark and light, so that the frame can be seen on any texture
-      painter.setRenderHint(QPainter::Antialiasing, m_selectionShape.angle != 0.0);
-      painter.setPen(QPen{Qt::white, 0});
-      painter.drawPolygon(frame);
-      painter.setPen(QPen{Qt::black, 0, Qt::CustomDashLine});
-      auto pen = painter.pen();
-      pen.setDashPattern({4.0, 4.0});
-      painter.setPen(pen);
-      painter.drawPolygon(frame);
+      paintSelectionFrame(painter, {x * m_image.width(), y * m_image.height()});
     }
+  }
+
+  if (!m_selectionHandlesVisible)
+  {
+    return;
   }
 
   painter.setRenderHint(QPainter::Antialiasing);
@@ -602,17 +620,74 @@ void PaintCanvas::paintSelection(QPainter& painter) const
   painter.setRenderHint(QPainter::Antialiasing, false);
 }
 
+void PaintCanvas::paintSelectionFrame(QPainter& painter, const QPoint& imageOffset) const
+{
+  // Dark and light, so that the frame can be seen on any texture
+  const auto light = QPen{Qt::white, 0};
+  auto dark = QPen{Qt::black, 0, Qt::CustomDashLine};
+  dark.setDashPattern({4.0, 4.0});
+
+  if (!m_selectionMask)
+  {
+    const auto frame = selectionFrame(imageOffset);
+    painter.setRenderHint(QPainter::Antialiasing, m_selectionShape.angle != 0.0);
+    painter.setPen(light);
+    painter.drawPolygon(frame);
+    painter.setPen(dark);
+    painter.drawPolygon(frame);
+    return;
+  }
+
+  const auto zoom = std::exp2(m_view.logZoom);
+  const auto& bounds = m_selectionMask->bounds();
+  auto lines = std::vector<QLineF>{};
+  for (const auto& edge : m_selectionOutline)
+  {
+    const auto start =
+      QPointF{imageOffset + QPoint{bounds.x + edge.x, bounds.y + edge.y}};
+    const auto length =
+      edge.horizontal ? QPointF(edge.length, 0) : QPointF(0, edge.length);
+    lines.emplace_back(origin() + start * zoom, origin() + (start + length) * zoom);
+  }
+  painter.setRenderHint(QPainter::Antialiasing, false);
+  painter.setPen(light);
+  painter.drawLines(lines.data(), int(lines.size()));
+  painter.setPen(dark);
+  painter.drawLines(lines.data(), int(lines.size()));
+}
+
 void PaintCanvas::paintBrush(QPainter& painter) const
 {
   painter.setOpacity(1.0);
   if (!strokeActive() && m_brushPreview->color.alpha() > 0)
   {
+    const auto fill = [&](const int x, const int y, const int width) {
+      painter.fillRect(
+        widgetRect(QRectF(m_brushPixel->x() + x, m_brushPixel->y() + y, width, 1)),
+        m_brushPreview->color);
+    };
     for (const auto& row : m_brushRows)
     {
-      painter.fillRect(
-        widgetRect(QRectF(
-          m_brushPixel->x() + row.x, m_brushPixel->y() + row.y, row.width, row.height)),
-        m_brushPreview->color);
+      if (!m_selection.visible)
+      {
+        fill(row.x, row.y, row.width);
+        continue;
+      }
+
+      // Only what would really be drawn
+      auto start = row.x;
+      for (auto x = row.x; x <= row.x + row.width; ++x)
+      {
+        if (
+          x == row.x + row.width || !selectionContains(*m_brushPixel + QPoint{x, row.y}))
+        {
+          if (x > start)
+          {
+            fill(start, row.y, x - start);
+          }
+          start = x + 1;
+        }
+      }
     }
   }
 
@@ -1108,8 +1183,10 @@ void PaintCanvas::updateCursor()
       m_handleDrag ? std::optional{m_handleDrag->handle} : handleAt(position);
     setCursor(
       handle ? handleCursor(*handle)
-      : m_selection.visible && selectionContains(pixelAt(position)) ? Qt::SizeAllCursor
-                                                                    : Qt::CrossCursor);
+      : m_selection.visible && m_selectionHandlesVisible
+          && selectionContains(pixelAt(position))
+        ? Qt::SizeAllCursor
+        : Qt::CrossCursor);
   }
 }
 
@@ -1197,7 +1274,7 @@ QPointF PaintCanvas::handlePosition(const Handle& handle) const
 
 std::optional<PaintCanvas::Handle> PaintCanvas::handleAt(const QPointF& position) const
 {
-  if (!m_selection.visible || m_image.isNull())
+  if (!m_selection.visible || !m_selectionHandlesVisible || m_image.isNull())
   {
     return std::nullopt;
   }
@@ -1250,9 +1327,13 @@ Qt::CursorShape PaintCanvas::handleCursor(const Handle& handle) const
 
 bool PaintCanvas::selectionContains(const QPoint& pixel) const
 {
+  const auto contains = [&](const int x, const int y) {
+    return m_selectionMask ? m_selectionMask->contains(x, y)
+                           : m_selectionShape.contains(x, y);
+  };
   if (!m_tiles.visible || m_image.isNull())
   {
-    return m_selectionShape.contains(pixel.x(), pixel.y());
+    return contains(pixel.x(), pixel.y());
   }
 
   // A large selection can cover several copies of the pixel
@@ -1265,7 +1346,7 @@ bool PaintCanvas::selectionContains(const QPoint& pixel) const
   {
     for (auto x = startX; x < bounds.x + bounds.width; x += m_image.width())
     {
-      if (m_selectionShape.contains(x, y))
+      if (contains(x, y))
       {
         return true;
       }

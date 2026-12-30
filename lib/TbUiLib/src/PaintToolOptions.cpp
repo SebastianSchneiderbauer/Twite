@@ -73,6 +73,11 @@ bool hasBrush(const PaintTool tool)
          || tool == PaintTool::Eraser;
 }
 
+bool hasOpacity(const PaintTool tool)
+{
+  return hasBrush(tool) || tool == PaintTool::Rectangle;
+}
+
 QHBoxLayout* createRowLayout()
 {
   auto* result = new QHBoxLayout{};
@@ -119,8 +124,9 @@ void PaintToolOptions::setTool(const PaintTool tool)
   }
 
   const auto changesBrush =
-    hasBrush(tool) && hasBrush(m_tool) && brush(tool) != brush(m_tool);
-  auto* page = hasBrush(tool)              ? m_brushPage
+    hasOpacity(tool) && hasOpacity(m_tool)
+    && (brush(tool) != brush(m_tool) || hasBrush(tool) != hasBrush(m_tool));
+  auto* page = hasOpacity(tool)            ? m_brushPage
                : tool == PaintTool::Select ? m_selectionPage
                                            : m_emptyPage;
   if (page != m_pages->currentWidget() || changesBrush)
@@ -130,6 +136,7 @@ void PaintToolOptions::setTool(const PaintTool tool)
 
   m_tool = tool;
   updateBrushControls();
+  updateVisibleControls();
   m_pages->setCurrentWidget(page);
 }
 
@@ -192,10 +199,7 @@ bool PaintToolOptions::event(QEvent* event)
 void PaintToolOptions::resizeEvent(QResizeEvent* event)
 {
   QWidget::resizeEvent(event);
-  for (auto* text : m_brushTexts)
-  {
-    text->setVisible(width() >= MinWidthWithBrushTexts);
-  }
+  updateVisibleControls();
   m_selectionHint->setVisible(
     width() >= m_selectionButtons->sizeHint().width()
                  + m_selectionHint->sizeHint().width()
@@ -220,20 +224,16 @@ void PaintToolOptions::createGui()
   m_opacitySlider->setPageStep(10);
   m_opacityLabel = createValueLabel(tr("%1%").arg(100));
 
-  auto* sizeText = new QLabel{tr("Size")};
-  auto* opacityText = new QLabel{tr("Opacity")};
-  m_brushTexts = {sizeText, opacityText};
-  for (auto* text : m_brushTexts)
-  {
-    text->hide();
-  }
+  m_sizeText = new QLabel{tr("Size")};
+  m_opacityText = new QLabel{tr("Opacity")};
+  m_sizeText->hide();
+  m_opacityText->hide();
 
   auto* brushLayout = createRowLayout();
-  brushLayout->addWidget(sizeText);
+  brushLayout->addWidget(m_sizeText);
   brushLayout->addWidget(m_sizeSlider, 1);
   brushLayout->addWidget(m_sizeLabel);
-  brushLayout->addSpacing(LayoutConstants::WideHMargin);
-  brushLayout->addWidget(opacityText);
+  brushLayout->addWidget(m_opacityText);
   brushLayout->addWidget(m_opacitySlider, 1);
   brushLayout->addWidget(m_opacityLabel);
   // Takes what is left once the sliders have their full width
@@ -332,6 +332,16 @@ void PaintToolOptions::createGui()
 paint::Brush& PaintToolOptions::currentBrush()
 {
   return m_tool == PaintTool::Eraser ? m_eraser : m_pencil;
+}
+
+void PaintToolOptions::updateVisibleControls()
+{
+  const auto showTexts = width() >= MinWidthWithBrushTexts;
+  const auto showSize = hasBrush(m_tool) || !hasOpacity(m_tool);
+  m_sizeText->setVisible(showTexts && showSize);
+  m_sizeSlider->setVisible(showSize);
+  m_sizeLabel->setVisible(showSize);
+  m_opacityText->setVisible(showTexts);
 }
 
 void PaintToolOptions::updateBrushControls()

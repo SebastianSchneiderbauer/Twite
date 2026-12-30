@@ -158,10 +158,16 @@ private:
   QPoint m_strokeStart;
   std::optional<paint::FreehandStroke> m_freehandStroke;
 
-  // Exists only while the select tool is used
+  // The other tools only draw within the selection, if there is one
   paint::PaintSelection m_selection;
-  paint::PaintRect m_selectionBeforeStroke;
+  paint::PaintMask m_selectionBeforeStroke;
+  bool m_hasSelection = false;
   bool m_movesSelection = false;
+
+  // The shift key adds to the selection if it's held when the stroke starts. It only
+  // makes the new rectangle a square if it's pressed later.
+  bool m_addsToSelection = false;
+  bool m_shiftWasReleased = false;
 
   // Any other change of the document ends moving the selected pixels
   bool m_isEditingSelection = false;
@@ -253,6 +259,11 @@ public:
   paint::PaintRect selection() const;
   void selectAll();
 
+  /** Whether there are selected pixels and the focus isn't in a text field. */
+  bool canCopy() const;
+  void copy();
+  void cut();
+
   bool canFork() const;
 
   /** Asks for the name of a copy of the texture. */
@@ -274,7 +285,12 @@ public:
    */
   void setNewTextureFolder(const std::filesystem::path& folderPath);
 
-  /** Whether there is an image on the clipboard and the focus isn't in a text field. */
+  /**
+   * Whether there is an image on the clipboard and the focus isn't in a text field.
+   *
+   * Pixels that were copied from a texture are pasted into the active layer, and selected
+   * so that they can be moved. Any other image becomes a new texture.
+   */
   bool canPaste() const;
   void paste();
 
@@ -384,8 +400,14 @@ private:
   /** Returns whether anything was drawn. */
   bool drawShape(const QPoint& pixel);
 
-  void setSelection(const paint::PaintRect& selection);
+  void pastePixels(paint::CopiedPixels pixels);
+  bool hasTextFocus() const;
+
+  void setSelection(const paint::PaintMask& selection);
   void updateSelection();
+
+  /** The selected pixels of the texture, or nothing if strokes can go anywhere. */
+  std::optional<paint::PaintMask> strokeClip() const;
   paint::PaintRect editSelection(
     const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
   void updateBrushPreview();

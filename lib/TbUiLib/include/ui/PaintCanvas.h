@@ -29,6 +29,7 @@
 #include <QRectF>
 #include <QWidget>
 
+#include "paint/PaintMask.h"
 #include "paint/PaintRect.h"
 #include "paint/PaintSelection.h"
 #include "ui/PaintTexture.h"
@@ -69,7 +70,7 @@ struct BrushPreview
  * wall. The user can draw on the copies too, and then the reported pixels are the ones
  * that lie outside of the document.
  *
- * A selection has handles with which the user can stretch and rotate it. The canvas
+ * A selection can have handles with which the user can stretch and rotate it. The canvas
  * reports the new shape, and expects to be told the shape that it should show.
  */
 class PaintCanvas : public QWidget
@@ -127,6 +128,11 @@ private:
   // The shape remains while the selection fades out
   paint::SelectionShape m_selectionShape;
   Fade m_selection;
+  bool m_selectionHandlesVisible = true;
+
+  // The selected pixels and the line around them, unless they fill the whole shape
+  std::optional<paint::PaintMask> m_selectionMask;
+  std::vector<paint::MaskEdge> m_selectionOutline;
 
   /** The direction of a handle from the center of the selection, or the rotation. */
   struct Handle
@@ -217,8 +223,19 @@ public:
   /** The outline that is shown, or an empty one. */
   QPolygonF faceOutline() const;
 
-  /** Shows a frame with handles around the given shape, or none if it's empty. */
-  void setSelection(const paint::SelectionShape& shape);
+  /**
+   * Shows a frame around the given shape, or none if it's empty. If only some of the
+   * pixels within the shape are selected, there must be a mask, and the frame goes around
+   * these pixels.
+   */
+  void setSelection(
+    const paint::SelectionShape& shape,
+    std::optional<paint::PaintMask> mask = std::nullopt);
+
+  /**
+   * Whether the selection can be changed, and not just limits where the user can draw.
+   */
+  void setSelectionHandlesVisible(bool visible);
 
   /** Shows what the brush would draw at the pointer. */
   void setBrushPreview(std::optional<BrushPreview> preview);
@@ -295,6 +312,7 @@ private:
   std::optional<Handle> handleAt(const QPointF& position) const;
   Qt::CursorShape handleCursor(const Handle& handle) const;
   bool selectionContains(const QPoint& pixel) const;
+  void paintSelectionFrame(QPainter& painter, const QPoint& imageOffset) const;
   QPointF imagePosition(const QPointF& position) const;
   void dragHandle(const QPointF& position, Qt::KeyboardModifiers modifiers);
 

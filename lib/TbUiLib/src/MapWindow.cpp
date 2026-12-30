@@ -1511,6 +1511,12 @@ bool MapWindow::hasRepeatableCommands() const
 
 void MapWindow::cutSelection()
 {
+  if (textureEditorHasFocus())
+  {
+    m_textureEditor->cut();
+    return;
+  }
+
   if (canCutSelection())
   {
     auto& map = m_document->map();
@@ -1524,6 +1530,12 @@ void MapWindow::cutSelection()
 
 void MapWindow::copySelection()
 {
+  if (textureEditorHasFocus())
+  {
+    m_textureEditor->copy();
+    return;
+  }
+
   if (canCopySelection())
   {
     copyToClipboard();
@@ -1552,6 +1564,11 @@ bool MapWindow::canCutSelection() const
 
 bool MapWindow::canCopySelection() const
 {
+  if (textureEditorHasFocus())
+  {
+    return m_textureEditor->canCopy();
+  }
+
   const auto& map = m_document->map();
   const auto& selection = map.selection();
   return widgetOrChildHasFocus(m_mapView)

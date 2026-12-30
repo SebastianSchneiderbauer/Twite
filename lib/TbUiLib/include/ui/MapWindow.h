@@ -274,7 +274,7 @@ public:
   mdl::PasteType paste();
   bool canPaste() const;
 
-  /** Whether pasting creates a texture instead of objects. */
+  /** Whether pasting acts on the texture editor instead of the map. */
   bool canPasteTexture() const;
 
   void duplicateSelection();

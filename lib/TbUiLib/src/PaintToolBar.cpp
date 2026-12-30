@@ -55,7 +55,7 @@ PaintToolBar::PaintToolBar(QWidget* parent)
     "PaintRectangle.svg",
     tr("Rectangle (R), choose it again to fill it, hold Shift for a square"));
   addTool(PaintTool::Fill, "PaintFill.svg", tr("Fill (G)"));
-  addTool(PaintTool::Select, "PaintSelect.svg", tr("Select and move (S)"));
+  addTool(PaintTool::Select, "PaintSelect.svg", tr("Select and move (S)\nHold Shift before you drag to add to the selection"));
   addTool(
     PaintTool::Eyedropper,
     "PaintEyedropper.svg",

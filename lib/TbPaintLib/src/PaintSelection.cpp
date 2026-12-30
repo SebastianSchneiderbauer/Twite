@@ -197,6 +197,11 @@ const PaintMask& PaintSelection::mask() const
   return m_mask;
 }
 
+bool PaintSelection::isBox() const
+{
+  return m_floating ? m_floating->shown.mask.isRect() : m_mask.isRect();
+}
+
 bool PaintSelection::contains(
   const int x, const int y, const PaintRect& bounds, const bool wrap) const
 {
@@ -238,7 +243,12 @@ void PaintSelection::select(const PaintMask& mask)
 
 void PaintSelection::release()
 {
-  m_floating = std::nullopt;
+  if (m_floating)
+  {
+    // The pixels can't be rotated back anymore
+    m_floating = std::nullopt;
+    m_shape = SelectionShape{m_mask.bounds()};
+  }
 }
 
 std::optional<CopiedPixels> PaintSelection::copy(

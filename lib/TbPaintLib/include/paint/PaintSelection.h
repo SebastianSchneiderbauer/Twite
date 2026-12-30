@@ -119,6 +119,9 @@ public:
   const SelectionShape& shape() const;
   const PaintMask& mask() const;
 
+  /** Whether all pixels within the shape are selected. */
+  bool isBox() const;
+
   /** Whether the selection contains the pixel, or a copy of it if the image is repeated.
    */
   bool contains(int x, int y, const PaintRect& bounds, bool wrap) const;
