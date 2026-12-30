@@ -72,6 +72,21 @@ Action::Action(
 Action::Action(
   std::filesystem::path preferencePath,
   std::string label,
+  const ActionContext::Type actionContext,
+  std::vector<KeySequence> defaultShortcuts,
+  ExecuteFn execute,
+  EnabledFn enabled)
+  : m_label{std::move(label)}
+  , m_actionContext{actionContext}
+  , m_shortcutPreference{std::move(preferencePath), std::move(defaultShortcuts)}
+  , m_execute{std::move(execute)}
+  , m_enabled{std::move(enabled)}
+{
+}
+
+Action::Action(
+  std::filesystem::path preferencePath,
+  std::string label,
   ActionContext::Type actionContext,
   ExecuteFn execute,
   EnabledFn enabled)

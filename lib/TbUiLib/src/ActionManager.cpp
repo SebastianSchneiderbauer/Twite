@@ -1006,6 +1006,19 @@ void ActionManager::createFileMenu()
   }));
 }
 
+namespace
+{
+
+/** The shortcut of the platform, and the one that other programs have. */
+std::vector<KeySequence> redoShortcuts()
+{
+  const auto standard = standardShortcut(StandardShortcut::Redo);
+  const auto other = KeySequence{"Ctrl+Y"};
+  return standard == other ? std::vector{standard} : std::vector{standard, other};
+}
+
+} // namespace
+
 void ActionManager::createEditMenu()
 { /* ========== Edit Menu ========== */
   auto& editMenu = createMainMenu("Edit");
@@ -1026,7 +1039,7 @@ void ActionManager::createEditMenu()
       std::filesystem::path{"Menu/Edit/Redo"},
       "Redo",
       ActionContext::Any,
-      standardShortcut(StandardShortcut::Redo),
+      redoShortcuts(),
       [](auto& context) { context.mapWindow().redo(); },
       [](const auto& context) {
         return context.hasDocument() && context.mapWindow().canRedo();

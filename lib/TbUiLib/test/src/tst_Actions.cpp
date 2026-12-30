@@ -17,16 +17,19 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "base/KeySequence.h"
 #include "prefs/Preferences.h"
 #include "ui/Action.h"
 #include "ui/ActionInfo.h"
 #include "ui/ActionManager.h"
 #include "ui/ActionMenu.h"
 #include "ui/CatchConfig.h"
+#include "ui/StandardShortcut.h"
 
 #include "kd/ranges/concat_view.h"
 #include "kd/ranges/to.h"
 
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -122,6 +125,14 @@ TEST_CASE("Actions")
     const auto conflicts =
       getActionConflicts(allActionInfos, findConflicts(allActionInfos));
     CHECK(conflicts == std::vector<ActionInfo>{});
+  }
+
+  SECTION("Redo also has the shortcut that other programs use")
+  {
+    const auto& shortcuts =
+      actionManager.actionsMap().at("Menu/Edit/Redo").preference().defaultValue;
+    CHECK(std::ranges::count(shortcuts, KeySequence{"Ctrl+Y"}) == 1);
+    CHECK(shortcuts.front() == standardShortcut(StandardShortcut::Redo));
   }
 }
 

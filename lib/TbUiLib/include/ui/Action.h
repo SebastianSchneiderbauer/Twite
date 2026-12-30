@@ -87,6 +87,15 @@ public:
     std::optional<std::filesystem::path> iconPath = std::nullopt,
     std::optional<std::string> statusTip = std::nullopt);
 
+  /** The menu shows the first shortcut, but all of them work. */
+  Action(
+    std::filesystem::path preferencePath,
+    std::string label,
+    ActionContext::Type actionContext,
+    std::vector<KeySequence> defaultShortcuts,
+    ExecuteFn execute,
+    EnabledFn enabled);
+
   Action(
     std::filesystem::path preferencePath,
     std::string label,
