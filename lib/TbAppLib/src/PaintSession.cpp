@@ -24,6 +24,7 @@
 #include "fs/File.h"
 #include "fs/PathInfo.h"
 #include "gl/Material.h"
+#include "gl/ResourceManager.h"
 #include "gl/Texture.h"
 #include "gl/TextureResource.h"
 #include "img/DecodeImage.h"
@@ -52,6 +53,7 @@
 #include <fmt/std.h>
 
 #include <algorithm>
+#include <iterator>
 #include <random>
 #include <ranges>
 #include <system_error>
@@ -203,11 +205,22 @@ bool needsLayerFile(const paint::PaintDocument& document)
          || layer.name() != paint::PaintDocument::DefaultLayerName;
 }
 
-bool canShow(const gl::Texture& texture, const paint::PaintDocument& document)
+bool canShow(const gl::Texture& texture)
 {
-  return !gl::isCompressedFormat(texture.format())
-         && texture.width() == size_t(document.width())
-         && texture.height() == size_t(document.height());
+  return !gl::isCompressedFormat(texture.format());
+}
+
+/** Returns false if the texture has the size of the document already. */
+bool updateSize(gl::Texture& texture, const paint::PaintDocument& document)
+{
+  const auto width = size_t(document.width());
+  const auto height = size_t(document.height());
+  if (texture.width() == width && texture.height() == height)
+  {
+    return false;
+  }
+  texture.resize(width, height);
+  return true;
 }
 
 /** Lets erased pixels show up as holes, like they do once the texture is saved. */
@@ -256,6 +269,9 @@ PaintSession::PaintSession(MapDocument& document)
   });
   m_notifierConnection += m_document.resourcesWereProcessedNotifier.connect(
     [&](const auto&) { updateReplacedTextures(); });
+  m_notifierConnection +=
+    m_document.map().resourceManager().resourcePixelsDidChangeNotifier.connect(
+      [&](const auto& resourceIds) { texturesWereUploaded(resourceIds); });
 }
 
 PaintSession::~PaintSession()
@@ -1088,20 +1104,39 @@ void PaintSession::updateTexture(
     return;
   }
 
-  if (
-    entry.textureResourceId == material->textureResource().id()
-    && canShow(*texture, entry.document))
+  if (entry.textureResourceId == material->textureResource().id() && canShow(*texture))
   {
+    const auto wasResized = updateSize(*texture, entry.document);
+    if (wasResized)
+    {
+      m_resizedTextures.push_back(material->textureResource().id());
+    }
+
+    const auto changedRect = wasResized ? entry.document.bounds() : rect;
     for (auto& patch : makeTexturePatches(
            entry.document,
-           rect,
+           changedRect,
            texture->format(),
            texture->mipLevelCount(),
            entry.shownFrame))
     {
       texture->queuePatch(std::move(patch));
     }
-    updateAlphaDomain(*texture, entry.document, rect, entry.shownFrame.frame);
+    updateAlphaDomain(*texture, entry.document, changedRect, entry.shownFrame.frame);
+  }
+}
+
+/** Lets everything that depends on the size of a texture know when it has changed. */
+void PaintSession::texturesWereUploaded(const std::vector<gl::ResourceId>& resourceIds)
+{
+  auto resizedTextures = std::vector<gl::ResourceId>{};
+  std::ranges::copy_if(
+    resourceIds, std::back_inserter(resizedTextures), [&](const auto& id) {
+      return std::erase(m_resizedTextures, id) > 0;
+    });
+  if (!resizedTextures.empty())
+  {
+    m_document.map().resourceManager().resourcesWereProcessedNotifier(resizedTextures);
   }
 }
 
@@ -1150,15 +1185,14 @@ void PaintSession::updateReplacedTextures()
         updateTexture(materialName, *entry, entry->document.bounds());
       }
     }
-    else if (canShow(*texture, entry->document))
+    else if (canShow(*texture))
     {
       updateTexture(materialName, *entry, entry->document.bounds());
     }
     else
     {
       m_document.logger().warn() << fmt::format(
-        "Cannot show the unsaved changes to texture '{}' because its size or format has "
-        "changed",
+        "Cannot show the unsaved changes to texture '{}' because its format has changed",
         materialName);
     }
   }

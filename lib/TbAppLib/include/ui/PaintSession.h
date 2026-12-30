@@ -69,7 +69,7 @@ public:
   /**
    * Notifies after a paint document was edited or loaded again. The rectangle must be
    * flattened again; it's empty if the edit didn't change how the document looks. The
-   * size of a document can change when it's loaded again.
+   * size of a document can change, too.
    */
   Notifier<const paint::PaintDocument&, const paint::PaintRect&>
     paintDocumentDidChangeNotifier;
@@ -134,6 +134,9 @@ private:
 
   // The keys are lower case. The entries keep their address.
   std::unordered_map<std::string, std::unique_ptr<Entry>> m_entries;
+
+  // The textures whose new size the graphics card doesn't know yet
+  std::vector<gl::ResourceId> m_resizedTextures;
 
   // Empty as long as there wasn't any draft
   std::filesystem::path m_draftFolderPath;
@@ -332,6 +335,7 @@ private:
   void updateTexture(
     const std::string& materialName, Entry& entry, const paint::PaintRect& rect);
   void updateReplacedTextures();
+  void texturesWereUploaded(const std::vector<gl::ResourceId>& resourceIds);
 };
 
 } // namespace tb::ui

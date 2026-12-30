@@ -42,6 +42,7 @@
 #include "kd/result.h"
 #include "kd/task_manager.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -366,6 +367,107 @@ TEST_CASE("PaintSession")
       processResources();
       CHECK(textures.pixel(wall(), 2, 1) == Red);
       CHECK(textures.pixel(wall(), 3, 1) == Blue);
+    }
+  }
+
+  SECTION("resize")
+  {
+    processResources();
+    REQUIRE(session.open("wall").is_success());
+
+    auto processedCount = 0;
+    auto connection = NotifierConnection{};
+    connection +=
+      document->resourcesWereProcessedNotifier.connect([&](const auto& resourceIds) {
+        const auto* texture = wall().texture();
+        if (
+          texture && texture->isReady()
+          && std::ranges::count(resourceIds, wall().textureResource().id()) > 0)
+        {
+          // Faces that are measured now must fit the pixels on the graphics card
+          CHECK(int(texture->width()) == session.document("wall")->width());
+          CHECK(textures.pixel(wall(), 0, 0) == Blue);
+          ++processedCount;
+        }
+      });
+
+    session.edit("wall", paintPixel(3, 1, Red));
+    processResources();
+    REQUIRE(processedCount == 0);
+
+    const auto resize = [](const paint::PaintRect& area) {
+      return
+        [=](paint::PaintDocument& paintDocument) { return paintDocument.resize(area); };
+    };
+    session.edit("wall", resize({0, 0, 16, 2}));
+    processResources();
+    CHECK(processedCount == 1);
+    CHECK(wall().texture()->width() == 16);
+    CHECK(wall().texture()->height() == 2);
+    CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Binary);
+    CHECK(textures.pixel(wall(), 3, 1) == Red);
+    CHECK(textures.pixel(wall(), 7, 1) == Blue);
+    CHECK(textures.pixel(wall(), 8, 1) == RgbaB{0, 0, 0, 0});
+
+    session.edit("wall", paintPixel(15, 1, Green));
+    processResources();
+    CHECK(processedCount == 1);
+    CHECK(textures.pixel(wall(), 15, 1) == Green);
+
+    SECTION("undo")
+    {
+      session.edit("wall", undo);
+      session.edit("wall", undo);
+      processResources();
+      CHECK(processedCount == 2);
+      CHECK(wall().texture()->width() == 8);
+      CHECK(textures.pixel(wall(), 7, 3) == Blue);
+      CHECK(wall().texture()->alphaDomain() == img::ImageAlphaDomain::Opaque);
+    }
+
+    SECTION("reloading the assets before saving")
+    {
+      mdl::reloadAssets(document->map());
+      processResources();
+      processResources();
+      CHECK(wall().texture()->width() == 16);
+      CHECK(textures.pixel(wall(), 15, 1) == Green);
+    }
+
+    SECTION("save")
+    {
+      REQUIRE(session.save("wall").is_success());
+      CHECK(!session.isModified("wall"));
+
+      mdl::reloadAssets(document->map());
+      processResources();
+      CHECK(wall().texture()->width() == 16);
+      CHECK(textures.pixel(wall(), 15, 1) == Green);
+      CHECK(session.document("wall")->canUndo());
+
+      auto otherSession = PaintSession{*document};
+      const auto* savedDocument = otherSession.open("wall") | kdl::value();
+      CHECK(savedDocument->bounds() == paint::PaintRect{0, 0, 16, 2});
+
+      // The saved file is still there
+      session.edit("wall", undo);
+      session.edit("wall", undo);
+      processResources();
+      CHECK(session.isModified("wall"));
+      CHECK(wall().texture()->width() == 8);
+    }
+
+    SECTION("a draft")
+    {
+      REQUIRE(session.create("new", 4, 4).is_success());
+      session.edit("new", resize({0, 0, 6, 4}));
+      REQUIRE(session.create("other", 4, 4).is_success());
+      processResources();
+      processResources();
+      const auto* draft =
+        document->map().assetManager().materialManager().material("new");
+      REQUIRE(draft != nullptr);
+      CHECK(draft->texture()->width() == 6);
     }
   }
 
@@ -1178,7 +1280,7 @@ TEST_CASE("PaintSession")
       CHECK(textures.pixel(wall(), 2, 1) == Green);
     }
 
-    SECTION("keeps unsaved changes apart from a texture with another size")
+    SECTION("shows unsaved changes instead of a texture with another size")
     {
       session.edit("wall", paintPixel(2, 1, Red));
       processResources();
@@ -1191,7 +1293,10 @@ TEST_CASE("PaintSession")
 
       CHECK(session.isModified("wall"));
       CHECK(documentPixel(*session.document("wall"), 2, 1) == Red);
-      CHECK(textures.pixel(wall(), 2, 1) == Green);
+      CHECK(textures.pixel(wall(), 2, 1) == Red);
+      CHECK(textures.pixel(wall(), 7, 1) == Red);
+      CHECK(textures.pixel(wall(), 3, 1) == Blue);
+      CHECK(session.fileWasChanged("wall"));
     }
 
     SECTION("keeps unsaved changes while the material is missing")
