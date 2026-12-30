@@ -149,7 +149,9 @@ The live preview comes before the drawing tools, because it is the riskiest part
    - Done when: strokes in the 3D view land on the right pixel on rotated and scaled Valve 220 faces.
 7. **WAD support.** Add the WAD2 and WAD3 writers, game palettes and the fullbright rules.
    - Done when: a WAD written by the app reads back identically, a Quake map using it compiles, and the texture looks right in the game.
-8. **Extras.** Animated textures, Aseprite import, WAL files and shade ramps.
+8. **Animated textures for Godot.** Frames, scrolling and glow, saved as a Godot material that an unmodified Qodot uses instead of the image. This came before milestones 6 and 7, because the first game made with Twite uses Godot.
+   - Done when: a texture that was animated in the app moves on the walls of a Godot game.
+9. **Extras.** Aseprite import, WAL files and shade ramps.
 
 ## Hand-off to Claude Code
 
@@ -248,6 +250,16 @@ The files come first, without any user interface, because a mistake here could d
   - One button repeats the texture in all directions and turns on wrap-around drawing. Strokes on the copies change the texture itself, and fills cross its edges.
   - Strokes and fills can be mirrored from left to right, from top to bottom, or both. The lines are always in the middle of the texture.
 
+### Milestone 8: animated textures for Godot
+
+- [x] **Files.** The texture itself stays the first frame, so maps, texture browsers and other games work as before. Beside the textures folder, `textures_anim` holds an image with all frames side by side and the shaders that play it. `<name>.tres` beside the texture is the Godot material, which also holds the settings. It's written last, so Godot never finds a material whose files are missing.
+  - Twite only changes materials that use its own shaders. Values that were changed in Godot arrive in Twite.
+  - See-through textures get a nearly invisible standard material with the shader in its `next_pass`, because Qodot only recognises standard materials as see-through. Its alpha is 0.001 and not 0, because Qodot skips materials with an alpha of 0.
+  - The Godot editor compresses images that are used in 3D, which blurs pixel art. A new strip gets import settings against this, which are not touched afterwards.
+- [x] **Frames.** Each layer has one image per frame. The `.ora` file has one group per frame.
+- [x] **Controls.** The *Animate* button or A opens the panel. The first click asks, because the textures only move in Godot. The checkbox in the preferences hides the controls again, and existing animations are still saved correctly.
+- [ ] **Later.** A different duration for each frame, and starting or stopping an animation in the game.
+
 ### Notes on paint sessions
 
 `PaintSession` in `TbAppLib` is the only way to change a paint document, so no change can miss the texture. Checked on macOS on 29 December 2026 with a Half-Life WAD: strokes from the debug action stayed on the wall after a plain asset reload and after the WAD was changed on disk twice, while an unpainted texture followed the file.
@@ -273,6 +285,7 @@ Still open, to be solved with saving in milestone 4 at the latest:
 - **Eraser:** makes pixels transparent, which show up as holes in the map right away. Formats without transparency need a rule for this once saving is added.
 - **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
 - **Layers:** the *Layers* button or L shows the panel. Strokes go to the selected layer, and a hidden layer refuses them. Drag a row to reorder it, double-click it to rename it. With the list focused: arrows select, Alt with arrows moves, Space hides, Return renames, Delete removes. Dragging the opacity slider is one undo step. *Merge down* needs both layers to be visible.
+- **Frames:** the *Animate* button or A shows them. Drag a frame to move it, and use the left and right arrow keys to switch between frames while nothing is selected. Return plays and stops. A click on the canvas during playback only stops it, because the visible frame isn't the one that would change. Undo switches to the frame that it changes. All frames together can be at most 16384 pixels wide, a common limit of graphics cards. In the map views, only the texture that is open in the editor moves.
 - **Import:** large images are scaled to 128 pixels, small ones keep their size and are scaled without blending. If the proportions differ, dragging the preview chooses the part that is used. Paste creates a texture only while the canvas has the focus and there is an image on the clipboard.
 - **Tiles:** the view can be moved without an end. Turning the tiles off returns to the texture itself. The app remembers whether they were on, but not the mirroring, because that is easy to forget about.
 - **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
