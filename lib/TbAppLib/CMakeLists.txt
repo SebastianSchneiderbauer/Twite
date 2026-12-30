@@ -44,6 +44,7 @@ target_sources(TbAppLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/OpenRaster.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintTexture.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureFiles.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PickRequest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RotateHandle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RotateHandleController.cpp
@@ -121,6 +122,7 @@ target_sources(TbAppLib
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/OpenRaster.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintSession.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintTexture.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureFiles.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PickRequest.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RotateHandle.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RotateHandleController.h

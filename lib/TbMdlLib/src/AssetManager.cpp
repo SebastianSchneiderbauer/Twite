@@ -42,6 +42,7 @@
 #include "mdl/MaterialManager.h"
 #include "mdl/MaterialUtils.h"
 
+#include "kd/contracts.h"
 #include "kd/path_utils.h"
 #include "kd/result.h"
 #include "kd/string_compare.h"
@@ -204,6 +205,10 @@ void AssetManager::reload(const AssetConfig& config)
     config.wadSearchPaths,
     config.wadPaths,
     m_logger);
+  if (!m_draftFolderPath.empty())
+  {
+    m_gameFileSystem->addFolder(m_draftFolderPath, m_logger);
+  }
 
   m_assetSources = std::make_shared<const GameAssetSources>(loadAssetSources(
     *m_gameFileSystem, gameConfig.materialConfig, m_taskManager, m_logger));
@@ -321,6 +326,35 @@ Result<std::filesystem::path> AssetManager::textureFilePath(
 Result<std::filesystem::path> AssetManager::newTextureFilePath(
   const std::string& materialName) const
 {
+  return newTextureFilePath(materialName, false);
+}
+
+void AssetManager::setDraftFolderPath(std::filesystem::path path)
+{
+  m_draftFolderPath = std::move(path);
+}
+
+Result<std::filesystem::path> AssetManager::draftFilePath(
+  const std::string& materialName) const
+{
+  contract_pre(!m_draftFolderPath.empty());
+
+  return newTextureFilePath(materialName) | kdl::transform([&](const auto& path) {
+           return m_draftFolderPath / m_gameInfo.gameConfig.materialConfig.root
+                  / kdl::path_add_extension(
+                    std::filesystem::path{materialName}, path.extension().string());
+         });
+}
+
+Result<std::filesystem::path> AssetManager::draftTargetPath(
+  const std::string& draftName, const std::string& materialName) const
+{
+  return newTextureFilePath(materialName, kdl::ci::str_is_equal(draftName, materialName));
+}
+
+Result<std::filesystem::path> AssetManager::newTextureFilePath(
+  const std::string& materialName, const bool nameCanExist) const
+{
   const auto& gameConfig = m_gameInfo.gameConfig;
   const auto& materialConfig = gameConfig.materialConfig;
 
@@ -348,7 +382,7 @@ Result<std::filesystem::path> AssetManager::newTextureFilePath(
   {
     return Error{fmt::format("{} hides textures with such a name.", gameConfig.name)};
   }
-  if (materialManager().material(materialName))
+  if (!nameCanExist && materialManager().material(materialName))
   {
     return Error{fmt::format("There is already a texture named {}.", materialName)};
   }

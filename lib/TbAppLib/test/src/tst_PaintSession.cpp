@@ -381,7 +381,7 @@ TEST_CASE("PaintSession")
       return *result;
     };
 
-    SECTION("moves unsaved changes to the new texture")
+    SECTION("moves unsaved changes to the draft")
     {
       session.edit("wall", paintPixel(2, 1, Red));
       processResources();
@@ -397,19 +397,16 @@ TEST_CASE("PaintSession")
       CHECK(documentPixel(*session.document("wall"), 2, 1) == Blue);
       CHECK(textures.pixel(wall(), 2, 1) == Blue);
 
-      CHECK(std::filesystem::exists(env.dir() / "textures/base/wall_2.tga"));
-      CHECK(!session.isModified("base/wall_2"));
+      CHECK(!env.directoryExists("textures/base"));
+      CHECK(session.isDraft("base/wall_2"));
+      CHECK(session.isModified("base/wall_2"));
       CHECK(textures.pixel(material("base/wall_2"), 2, 1) == Red);
       CHECK(textures.pixel(material("base/wall_2"), 3, 1) == Blue);
 
       session.edit("base/wall_2", undo);
       processResources();
-      CHECK(session.isModified("base/wall_2"));
       CHECK(textures.pixel(material("base/wall_2"), 2, 1) == Blue);
       CHECK(!session.isModified("wall"));
-
-      CHECK(!session.fileWasChanged("base/wall_2"));
-      CHECK(session.save("base/wall_2").is_success());
     }
 
     SECTION("a saved texture keeps its undo history")
@@ -420,10 +417,18 @@ TEST_CASE("PaintSession")
       REQUIRE(session.fork("wall", "wall_2").is_success());
       processResources();
       CHECK(session.document("wall")->canUndo());
-      CHECK(session.document("wall_2") == nullptr);
+      CHECK(!session.document("wall_2")->canUndo());
+      CHECK(documentPixel(*session.document("wall_2"), 2, 1) == Red);
+    }
 
-      const auto* newDocument = session.open("wall_2") | kdl::value();
-      CHECK(documentPixel(*newDocument, 2, 1) == Red);
+    SECTION("a draft stays as it is")
+    {
+      REQUIRE(session.fork("wall", "wall_2").is_success());
+      session.edit("wall_2", paintPixel(2, 1, Red));
+      REQUIRE(session.fork("wall_2", "wall_3").is_success());
+      CHECK(session.document("wall_2")->canUndo());
+      CHECK(documentPixel(*session.document("wall_3"), 2, 1) == Red);
+      CHECK(session.drafts() == std::vector<std::string>{"wall_2", "wall_3"});
     }
 
     SECTION("changes nothing if the name is in use")
@@ -441,12 +446,10 @@ TEST_CASE("PaintSession")
     CHECK(env.loadBinaryFile("textures/wall.tga") == makeTga(8, 4, Blue));
 
     REQUIRE(session.create("base/blank", 6, 3).is_success());
-    CHECK(std::filesystem::exists(env.dir() / "textures/base/blank.tga"));
-
     const auto* paintDocument = session.open("base/blank") | kdl::value();
     CHECK(paintDocument->bounds() == paint::PaintRect{0, 0, 6, 3});
     CHECK(documentPixel(*paintDocument, 5, 2) == RgbaB{128, 128, 128, 255});
-    CHECK(!session.isModified("base/blank"));
+    CHECK(session.isDraft("base/blank"));
     CHECK(!paintDocument->canUndo());
 
     auto image = paint::PaintImage{2, 1};
@@ -462,10 +465,140 @@ TEST_CASE("PaintSession")
     layers.emplace_back("Top", paint::PaintImage{3, 2});
     REQUIRE(session.create("base/layers", paint::PaintDocument{std::move(layers)})
               .is_success());
-    const auto* layeredDocument = session.open("base/layers") | kdl::value();
-    REQUIRE(layeredDocument->layers().size() == 2);
-    CHECK(layeredDocument->layers()[1].name() == "Top");
-    CHECK(!session.fileWasChanged("base/layers"));
+    CHECK(session.document("base/layers")->layers().size() == 2);
+    CHECK(!env.directoryExists("textures/base"));
+  }
+
+  SECTION("drafts")
+  {
+    const auto exists = [&](const std::string& name) {
+      return document->map().assetManager().materialManager().material(name) != nullptr;
+    };
+
+    processResources();
+    REQUIRE(session.create("base/new", 4, 4).is_success());
+    session.edit("base/new", paintPixel(1, 1, Red));
+
+    SECTION("are never forgotten")
+    {
+      session.edit("base/new", undo);
+      session.close("base/new");
+      CHECK(session.isDraft("base/new"));
+      CHECK(session.modifiedMaterials() == std::vector<std::string>{"base/new"});
+      CHECK(!session.fileWasChanged("base/new"));
+
+      mdl::reloadAssets(document->map());
+      processResources();
+      CHECK(session.isDraft("base/new"));
+      CHECK(exists("base/new"));
+    }
+
+    SECTION("are saved under their own name")
+    {
+      REQUIRE(session.checkDraftName("base/new", "base/new").is_success());
+      REQUIRE(session.saveDraft("base/new", "base/new").is_success());
+      processResources();
+
+      CHECK(env.fileExists("textures/base/new.tga"));
+      CHECK(!session.isDraft("base/new"));
+      CHECK(!session.isModified("base/new"));
+      CHECK(session.document("base/new")->canUndo());
+      CHECK(!session.fileWasChanged("base/new"));
+
+      session.edit("base/new", undo);
+      CHECK(session.isModified("base/new"));
+      CHECK(session.save("base/new").is_success());
+    }
+
+    SECTION("are saved under another name")
+    {
+      CHECK(session.checkDraftName("base/new", "wall").is_error());
+      CHECK(session.saveDraft("base/new", "wall").is_error());
+      CHECK(session.isDraft("base/new"));
+
+      auto names = std::vector<std::string>{};
+      auto connection = session.materialWasRenamedNotifier.connect(
+        [&](const auto& oldName, const auto& newName) { names = {oldName, newName}; });
+      REQUIRE(session.saveDraft("base/new", "other/name").is_success());
+      processResources();
+
+      CHECK(names == std::vector<std::string>{"base/new", "other/name"});
+      CHECK(env.fileExists("textures/other/name.tga"));
+      CHECK(!exists("base/new"));
+      CHECK(session.document("base/new") == nullptr);
+      CHECK(documentPixel(*session.document("other/name"), 1, 1) == Red);
+      CHECK(session.document("other/name")->canUndo());
+    }
+
+    SECTION("can be discarded")
+    {
+      auto names = std::vector<std::string>{};
+      auto connection = session.materialWillBeRemovedNotifier.connect(
+        [&](const auto& name) { names.push_back(name); });
+      session.discardDraft("base/new");
+      CHECK(names == std::vector<std::string>{"base/new"});
+      CHECK(!exists("base/new"));
+      CHECK(session.document("base/new") == nullptr);
+      CHECK(!env.directoryExists("textures/base"));
+    }
+  }
+
+  SECTION("rename")
+  {
+    processResources();
+    REQUIRE(session.open("wall").is_success());
+    session.edit("wall", paintPixel(2, 1, Red));
+
+    CHECK(session.checkNewName("wall", "broken").is_error());
+    CHECK(session.checkNewName("wall", "a b").is_error());
+    CHECK(session.rename("wall", "broken").is_error());
+    CHECK(env.fileExists("textures/wall.tga"));
+
+    SECTION("keeps unsaved changes")
+    {
+      REQUIRE(session.rename("wall", "base/brick").is_success());
+      processResources();
+      CHECK(!env.fileExists("textures/wall.tga"));
+      CHECK(env.loadBinaryFile("textures/base/brick.tga") == makeTga(8, 4, Blue));
+      CHECK(session.document("wall") == nullptr);
+      REQUIRE(session.isModified("base/brick"));
+      CHECK(documentPixel(*session.document("base/brick"), 2, 1) == Red);
+      CHECK(!session.fileWasChanged("base/brick"));
+      CHECK(session.save("base/brick").is_success());
+    }
+
+    SECTION("still notices the changes of another program")
+    {
+      env.createFile("textures/wall.tga", makeTga(8, 4, Red));
+      REQUIRE(session.fileWasChanged("wall"));
+      REQUIRE(session.rename("wall", "brick").is_success());
+      CHECK(session.fileWasChanged("brick"));
+    }
+  }
+
+  SECTION("remove")
+  {
+    processResources();
+    REQUIRE(session.open("wall").is_success());
+
+    CHECK(
+      session.remove("wall", [](const auto&) -> Result<void> { return Error{"In use"}; })
+        .is_error());
+    CHECK(session.document("wall") != nullptr);
+
+    auto paths = std::vector<std::filesystem::path>{};
+    REQUIRE(session
+              .remove(
+                "wall",
+                [&](const auto& path) -> Result<void> {
+                  paths.push_back(path.filename());
+                  std::filesystem::remove(path);
+                  return kdl::void_success;
+                })
+              .is_success());
+    CHECK(paths == std::vector<std::filesystem::path>{"wall.tga"});
+    CHECK(session.document("wall") == nullptr);
+    CHECK(session.ownTexturePath("wall").is_error());
   }
 
   SECTION("layers")
@@ -602,6 +735,7 @@ TEST_CASE("PaintSession")
       session.edit("wall", addLayer);
       session.edit("wall", paintTop);
       REQUIRE(session.fork("wall", "base/copy").is_success());
+      REQUIRE(session.saveDraft("base/copy", "base/copy").is_success());
       processResources();
 
       CHECK(session.document("wall")->layers().size() == 1);
@@ -917,6 +1051,8 @@ TEST_CASE("PaintSession")
       {
         session.edit("wall", undo); // the red pixels
         REQUIRE(session.fork("wall", "base/copy").is_success());
+        CHECK(session.checkAnimatable("base/copy").is_success());
+        REQUIRE(session.saveDraft("base/copy", "base/copy").is_success());
         processResources();
         CHECK(framePixel(*session.document("wall"), 1) == Red);
         CHECK(session.document("base/copy")->animation() == settings);

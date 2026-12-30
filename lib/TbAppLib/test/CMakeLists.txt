@@ -20,6 +20,7 @@ target_sources(TbAppLibTest
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_OpenRaster.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PaintTexture.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_TextureFiles.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RotateTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ScaleTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ScaleToolController.cpp

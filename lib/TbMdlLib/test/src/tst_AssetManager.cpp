@@ -291,6 +291,27 @@ TEST_CASE("AssetManager")
       CHECK(newPath("new").is_error());
     }
 
+    SECTION("drafts are used from another folder")
+    {
+      assetManager.reload(config);
+
+      const auto draftDir = env.dir() / "drafts";
+      assetManager.setDraftFolderPath(draftDir);
+      CHECK(assetManager.draftFilePath("game").is_error());
+
+      const auto draftPath = assetManager.draftFilePath("wall") | kdl::value();
+      CHECK(draftPath == draftDir / "textures/wall.png");
+      std::filesystem::create_directories(draftPath.parent_path());
+      std::filesystem::copy_file(imagePath, draftPath);
+      assetManager.reload(AssetConfig{.gamePath = env.dir()});
+      CHECK(materials.material("wall") != nullptr);
+
+      CHECK(
+        assetManager.draftTargetPath("wall", "wall")
+        == Result<std::filesystem::path>{env.dir() / "textures/wall.png"});
+      CHECK(assetManager.draftTargetPath("wall", "game").is_error());
+    }
+
     SECTION("newTextureFolder")
     {
       auto newAssetManager =

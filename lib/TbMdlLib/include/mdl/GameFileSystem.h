@@ -76,6 +76,9 @@ public:
     const std::vector<std::filesystem::path>& wadPaths,
     Logger& logger);
 
+  /** Mounts one more folder, whose files hide those that were mounted before. */
+  void addFolder(const std::filesystem::path& path, Logger& logger);
+
   Result<std::filesystem::path> makeAbsolute(
     const std::filesystem::path& path) const override;
 

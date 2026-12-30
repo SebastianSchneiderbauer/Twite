@@ -58,6 +58,10 @@ class MapDocument;
  * A paint document that is more than one plain layer is also saved as an OpenRaster file,
  * see layerSourcePath. When it's opened again, its layers come from that file, unless
  * they don't look like the texture. The texture is what the game shows, so it wins then.
+ *
+ * A new texture is a draft at first: it can be used in the map, but it doesn't belong to
+ * the game until it's saved. All that exists of it is its paint document, and a file in a
+ * temporary folder that stands in for the texture.
  */
 class PaintSession
 {
@@ -69,6 +73,12 @@ public:
    */
   Notifier<const paint::PaintDocument&, const paint::PaintRect&>
     paintDocumentDidChangeNotifier;
+
+  /** Notifies about the old and the new name before the assets are reloaded. */
+  Notifier<const std::string&, const std::string&> materialWasRenamedNotifier;
+
+  /** Notifies when a texture is gone, but before its paint document is. */
+  Notifier<const std::string&> materialWillBeRemovedNotifier;
 
 private:
   /** The state of the files that only an animated texture has. */
@@ -108,6 +118,8 @@ private:
 
     // What the map views show
     ShownFrame shownFrame;
+
+    bool isDraft = false;
   };
 
   struct LoadedDocument
@@ -123,11 +135,17 @@ private:
   // The keys are lower case. The entries keep their address.
   std::unordered_map<std::string, std::unique_ptr<Entry>> m_entries;
 
+  // Empty as long as there wasn't any draft
+  std::filesystem::path m_draftFolderPath;
+
   NotifierConnection m_notifierConnection;
 
 public:
   /** The map document must outlive this session. */
   explicit PaintSession(MapDocument& document);
+
+  /** Drafts are lost. */
+  ~PaintSession();
 
   /**
    * Returns the paint document for the material with the given name. Creates it from the
@@ -138,14 +156,15 @@ public:
 
   /**
    * Forgets the paint document for the given material, unless it has an undo history that
-   * would be lost.
+   * would be lost, or is a draft.
    */
   void close(const std::string& materialName);
 
   /** Returns null if there is no paint document for the given material. */
   const paint::PaintDocument* document(const std::string& materialName) const;
 
-  /** Whether the paint document of the given material has unsaved changes. */
+  /** Whether the paint document of the given material has unsaved changes. A draft always
+   * has. */
   bool isModified(const std::string& materialName) const;
 
   /**
@@ -186,7 +205,7 @@ public:
   /**
    * Writes the paint document of the given material to its texture file, and to its layer
    * file if necessary, see mdl::saveFile. The paint document must have been opened, and
-   * there must not be an active stroke.
+   * there must not be an active stroke. It must not be a draft.
    *
    * An animated texture also gets a Godot material and an image with all frames. They are
    * deleted once the texture isn't animated anymore.
@@ -194,30 +213,75 @@ public:
   Result<void> save(const std::string& materialName);
 
   /**
-   * Saves the paint document of the given material as the texture of a new material and
-   * reloads the assets, see mdl::AssetManager::newTextureFilePath for the new name.
+   * Creates a draft that shows a copy of the paint document of the given material, and
+   * reloads the assets. The new name must be possible for a texture of the game, see
+   * mdl::AssetManager::newTextureFilePath.
    *
-   * Unsaved changes move to the new material together with the undo history, and the
-   * given material returns to what is in its texture file. The paint document must have
-   * been opened, and there must not be an active stroke.
+   * Unsaved changes move to the draft together with the undo history, and the given
+   * material returns to what is in its texture file, unless it's a draft too. The paint
+   * document must have been opened, and there must not be an active stroke.
    */
-  Result<void> fork(const std::string& materialName, const std::string& newMaterialName);
+  Result<void> fork(const std::string& materialName, const std::string& draftName);
 
   /**
-   * Saves a blank texture for a new material and reloads the assets, see
-   * mdl::AssetManager::newTextureFilePath for the name. The size must be positive.
+   * Creates a blank draft and reloads the assets, see the function above for the name.
+   * The size must be positive.
    *
    * The texture is grey and opaque, so that it can be seen on a wall, and black and white
    * strokes can be seen on it.
    */
-  Result<void> create(const std::string& materialName, int width, int height);
+  Result<void> create(const std::string& draftName, int width, int height);
 
   /** Like the other function, but the new texture shows the given image. */
-  Result<void> create(const std::string& materialName, paint::PaintImage image);
+  Result<void> create(const std::string& draftName, paint::PaintImage image);
 
-  /** Like the other functions, but the new texture also has the document's layers. */
-  Result<void> create(
-    const std::string& materialName, const paint::PaintDocument& document);
+  /** Like the other functions, but the draft gets the given document. */
+  Result<void> create(const std::string& draftName, paint::PaintDocument document);
+
+  bool isDraft(const std::string& materialName) const;
+
+  /** The names of all drafts, sorted. */
+  std::vector<std::string> drafts() const;
+
+  /** Returns an error that says why if a draft can't be saved under the given name. */
+  Result<void> checkDraftName(
+    const std::string& draftName, const std::string& materialName) const;
+
+  /**
+   * Saves a draft as a texture of the game, maybe under another name, and reloads the
+   * assets. It keeps its undo history. There must not be an active stroke.
+   */
+  Result<void> saveDraft(const std::string& draftName, const std::string& materialName);
+
+  /** Forgets a draft and reloads the assets. */
+  void discardDraft(const std::string& draftName);
+
+  /**
+   * Returns the texture file of the given material if it can be renamed and deleted, and
+   * an error that says why not otherwise.
+   */
+  Result<std::filesystem::path> ownTexturePath(const std::string& materialName) const;
+
+  /** Returns an error that says why if a texture can't be renamed like this. */
+  Result<void> checkNewName(
+    const std::string& materialName, const std::string& newMaterialName) const;
+
+  /**
+   * Renames the texture file of the given material, and everything that belongs to it,
+   * and reloads the assets. Unsaved changes and the undo history are kept. The material
+   * can be a draft, but not one with an active stroke.
+   */
+  Result<void> rename(
+    const std::string& materialName, const std::string& newMaterialName);
+
+  /**
+   * Deletes the texture file of the given material, and everything that belongs to it,
+   * and reloads the assets. The function deletes a single file. Fails if the texture
+   * itself could not be deleted.
+   */
+  Result<void> remove(
+    const std::string& materialName,
+    const std::function<Result<void>(const std::filesystem::path&)>& deleteFile);
 
 private:
   std::filesystem::path layerFilePath(const std::filesystem::path& texturePath) const;
@@ -237,9 +301,13 @@ private:
   Result<void> saveMaterial(
     const AnimationFiles& files, const paint::PaintDocument& document) const;
   Result<void> deleteAnimation(const std::string& materialName) const;
-  Result<void> saveNewTexture(
-    const std::string& materialName, const paint::PaintDocument& document) const;
-  Result<void> loadNewMaterial(const std::string& materialName);
+  Result<void> mountDraftFolder();
+  void deleteDraftFile(const std::string& draftName) const;
+  Result<std::filesystem::path> renamedTexturePath(
+    const std::string& materialName, const std::string& newMaterialName) const;
+  void renameEntry(const std::string& materialName, const std::string& newMaterialName);
+  void removeEntry(const std::string& materialName);
+  void updateStamps(const std::string& materialName, Entry& entry);
 
   Result<LoadedDocument> loadPaintDocument(const std::string& materialName) const;
 

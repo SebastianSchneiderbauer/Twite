@@ -89,6 +89,9 @@ private:
   // The folder that new assets are saved to, or empty if the game path isn't set
   std::filesystem::path m_newAssetFolderPath;
 
+  // Contains textures that don't belong to the game yet, or empty if there are none
+  std::filesystem::path m_draftFolderPath;
+
   std::shared_ptr<const GameAssetSources> m_assetSources;
 
   std::unique_ptr<EntityDefinitionManager> m_entityDefinitionManager;
@@ -151,6 +154,25 @@ public:
   Result<std::filesystem::path> newTextureFilePath(const std::string& materialName) const;
 
   /**
+   * Sets a folder outside of the game whose textures can be used as well. It has the same
+   * structure as the folder of the game, and takes effect when the assets are reloaded.
+   */
+  void setDraftFolderPath(std::filesystem::path path);
+
+  /**
+   * Returns where to save the texture of a new material as a draft. Fails like
+   * newTextureFilePath, so that the draft can be saved in the game under the same name.
+   */
+  Result<std::filesystem::path> draftFilePath(const std::string& materialName) const;
+
+  /**
+   * Returns where to save a draft in the game. Unlike newTextureFilePath, this doesn't
+   * fail if the draft itself has the given name.
+   */
+  Result<std::filesystem::path> draftTargetPath(
+    const std::string& draftName, const std::string& materialName) const;
+
+  /**
    * Returns the folder that contains all files that newTextureFilePath returns. It might
    * not exist yet. Fails with a message for the user if the game path isn't set.
    */
@@ -166,6 +188,8 @@ public:
 
 private:
   void loadEntityDefinitions(const AssetConfig& config);
+  Result<std::filesystem::path> newTextureFilePath(
+    const std::string& materialName, bool nameCanExist) const;
 };
 
 } // namespace mdl

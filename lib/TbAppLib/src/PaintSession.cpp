@@ -40,15 +40,21 @@
 #include "ui/MapDocument.h"
 #include "ui/OpenRaster.h"
 #include "ui/PaintTexture.h"
+#include "ui/TextureFiles.h"
 
 #include "kd/contracts.h"
 #include "kd/path_utils.h"
 #include "kd/result.h"
+#include "kd/string_compare.h"
 #include "kd/string_format.h"
 
 #include <fmt/format.h>
+#include <fmt/std.h>
 
 #include <algorithm>
+#include <random>
+#include <ranges>
+#include <system_error>
 
 namespace tb::ui
 {
@@ -238,10 +244,27 @@ PaintSession::PaintSession(MapDocument& document)
   // the assets have changed.
   m_notifierConnection +=
     m_document.assetsDidChangeNotifier.connect([&]() { updateReplacedTextures(); });
-  m_notifierConnection +=
-    m_document.documentWasLoadedNotifier.connect([&]() { updateReplacedTextures(); });
+  m_notifierConnection += m_document.documentWasLoadedNotifier.connect([&]() {
+    if (!drafts().empty())
+    {
+      // Otherwise, they could not be seen or saved anymore
+      mountDraftFolder() | kdl::transform([&]() { mdl::reloadAssets(m_document.map()); })
+        | kdl::transform_error(
+          [&](const auto& e) { m_document.logger().error() << e.msg; });
+    }
+    updateReplacedTextures();
+  });
   m_notifierConnection += m_document.resourcesWereProcessedNotifier.connect(
     [&](const auto&) { updateReplacedTextures(); });
+}
+
+PaintSession::~PaintSession()
+{
+  if (!m_draftFolderPath.empty())
+  {
+    auto ignored = std::error_code{};
+    std::filesystem::remove_all(m_draftFolderPath, ignored);
+  }
 }
 
 Result<const paint::PaintDocument*> PaintSession::open(const std::string& materialName)
@@ -272,8 +295,8 @@ void PaintSession::close(const std::string& materialName)
 {
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
   if (
-    it != m_entries.end() && !it->second->document.isModified()
-    && !it->second->document.canUndo() && !it->second->document.canRedo())
+    it != m_entries.end() && !isModified(materialName) && !it->second->document.canUndo()
+    && !it->second->document.canRedo())
   {
     m_entries.erase(it);
   }
@@ -287,8 +310,9 @@ const paint::PaintDocument* PaintSession::document(const std::string& materialNa
 
 bool PaintSession::isModified(const std::string& materialName) const
 {
-  const auto* paintDocument = document(materialName);
-  return paintDocument && paintDocument->isModified();
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  return it != m_entries.end()
+         && (it->second->isDraft || it->second->document.isModified());
 }
 
 std::vector<std::string> PaintSession::modifiedMaterials() const
@@ -296,7 +320,7 @@ std::vector<std::string> PaintSession::modifiedMaterials() const
   auto result = std::vector<std::string>{};
   for (const auto& [key, entry] : m_entries)
   {
-    if (entry->document.isModified())
+    if (isModified(key))
     {
       const auto* material =
         m_document.map().assetManager().materialManager().material(key);
@@ -322,8 +346,11 @@ Result<void> PaintSession::checkSavable(const std::string& materialName) const
 
 Result<void> PaintSession::checkAnimatable(const std::string& materialName) const
 {
+  const auto& assetManager = m_document.map().assetManager();
   return checkSavable(materialName) | kdl::and_then([&]() {
-           return m_document.map().assetManager().textureFilePath(materialName);
+           return isDraft(materialName)
+                    ? assetManager.draftTargetPath(materialName, materialName)
+                    : assetManager.textureFilePath(materialName);
          })
          | kdl::and_then([&](const auto& path) { return animationFiles(path); })
          | kdl::transform([](const auto&) {});
@@ -335,6 +362,11 @@ bool PaintSession::fileWasChanged(const std::string& materialName) const
   contract_pre(it != m_entries.end());
 
   const auto& entry = *it->second;
+  if (entry.isDraft)
+  {
+    return false;
+  }
+
   const auto stamp = fileStamp(materialName);
   if (stamp && stamp != entry.fileStamp)
   {
@@ -362,6 +394,7 @@ Result<void> PaintSession::save(const std::string& materialName)
 {
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
   contract_pre(it != m_entries.end());
+  contract_pre(!it->second->isDraft);
 
   auto& entry = *it->second;
   auto& paintDocument = entry.document;
@@ -398,7 +431,7 @@ Result<void> PaintSession::save(const std::string& materialName)
 }
 
 Result<void> PaintSession::fork(
-  const std::string& materialName, const std::string& newMaterialName)
+  const std::string& materialName, const std::string& draftName)
 {
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
   contract_pre(it != m_entries.end());
@@ -406,47 +439,34 @@ Result<void> PaintSession::fork(
   auto& entry = *it->second;
   contract_pre(!entry.document.strokeActive());
 
-  return loadPaintDocument(materialName) | kdl::and_then([&](auto original) {
-           return saveNewTexture(newMaterialName, entry.document) | kdl::transform([&]() {
-                    if (entry.document.isModified())
-                    {
-                      auto newEntry = std::make_unique<Entry>(std::move(entry.document));
-                      newEntry->document.markAsSaved();
-                      m_entries.insert_or_assign(
-                        kdl::str_to_lower(newMaterialName), std::move(newEntry));
+  const auto createCopy = [&]() {
+    return create(draftName, cropRepeated(entry.document, entry.document.bounds()));
+  };
+  if (entry.isDraft || !entry.document.isModified())
+  {
+    return createCopy();
+  }
 
-                      entry.document = std::move(original.document);
-                      entry.fileStamp = std::move(original.fileStamp);
-                      entry.layerFileStamp = std::move(original.layerFileStamp);
-                      entry.animationStamps = std::move(original.animationStamps);
-                      entry.shownFrame = {};
-                      updateTexture(materialName, entry, entry.document.bounds());
-                      paintDocumentDidChangeNotifier(
-                        entry.document, entry.document.bounds());
-                    }
+  return loadPaintDocument(materialName) | kdl::and_then([&](auto original) {
+           return createCopy() | kdl::transform([&]() {
+                    auto& draft = *m_entries.at(kdl::str_to_lower(draftName));
+                    draft.document = std::move(entry.document);
+                    updateTexture(draftName, draft, draft.document.bounds());
+
+                    entry.document = std::move(original.document);
+                    entry.fileStamp = std::move(original.fileStamp);
+                    entry.layerFileStamp = std::move(original.layerFileStamp);
+                    entry.animationStamps = std::move(original.animationStamps);
+                    entry.shownFrame = {};
+                    updateTexture(materialName, entry, entry.document.bounds());
+                    paintDocumentDidChangeNotifier(
+                      entry.document, entry.document.bounds());
                   });
-         })
-         | kdl::and_then([&]() { return loadNewMaterial(newMaterialName); })
-         | kdl::transform([&]() {
-             // The new material must exist before its files can be found
-             const auto newIt = m_entries.find(kdl::str_to_lower(newMaterialName));
-             if (newIt != m_entries.end())
-             {
-               auto& newEntry = *newIt->second;
-               if (needsLayerFile(newEntry.document))
-               {
-                 newEntry.layerFileStamp = layerFileStamp(newMaterialName);
-               }
-               if (newEntry.document.animation())
-               {
-                 newEntry.animationStamps = animationStamps(newMaterialName);
-               }
-             }
-           });
+         });
 }
 
 Result<void> PaintSession::create(
-  const std::string& materialName, const int width, const int height)
+  const std::string& draftName, const int width, const int height)
 {
   contract_pre(width > 0 && height > 0);
 
@@ -456,20 +476,201 @@ Result<void> PaintSession::create(
     pixels[i] = 255;
   }
 
-  return create(materialName, paint::PaintImage{width, height, pixels});
+  return create(draftName, paint::PaintImage{width, height, pixels});
+}
+
+Result<void> PaintSession::create(const std::string& draftName, paint::PaintImage image)
+{
+  return create(draftName, paint::PaintDocument{std::move(image)});
 }
 
 Result<void> PaintSession::create(
-  const std::string& materialName, paint::PaintImage image)
+  const std::string& draftName, paint::PaintDocument document)
 {
-  return create(materialName, paint::PaintDocument{std::move(image)});
+  auto& map = m_document.map();
+  return mountDraftFolder()
+         | kdl::and_then([&]() { return map.assetManager().draftFilePath(draftName); })
+         | kdl::and_then([&](const auto& path) {
+             return fs::Disk::createDirectory(path.parent_path())
+                    | kdl::and_then([&](auto) {
+                        return mdl::saveTexture(path, flattenedImage(document));
+                      });
+           })
+         | kdl::and_then([&]() -> Result<void> {
+             auto entry = std::make_unique<Entry>(std::move(document));
+             entry->isDraft = true;
+             m_entries.insert_or_assign(kdl::str_to_lower(draftName), std::move(entry));
+
+             mdl::reloadAssets(map);
+             if (!map.assetManager().materialManager().material(draftName))
+             {
+               m_entries.erase(kdl::str_to_lower(draftName));
+               return Error{
+                 fmt::format("The texture {} could not be loaded.", draftName)};
+             }
+             return kdl::void_success;
+           });
 }
 
-Result<void> PaintSession::create(
-  const std::string& materialName, const paint::PaintDocument& document)
+bool PaintSession::isDraft(const std::string& materialName) const
 {
-  return saveNewTexture(materialName, document)
-         | kdl::and_then([&]() { return loadNewMaterial(materialName); });
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  return it != m_entries.end() && it->second->isDraft;
+}
+
+std::vector<std::string> PaintSession::drafts() const
+{
+  auto result = modifiedMaterials();
+  std::erase_if(result, [&](const auto& name) { return !isDraft(name); });
+  return result;
+}
+
+Result<void> PaintSession::checkDraftName(
+  const std::string& draftName, const std::string& materialName) const
+{
+  return m_document.map().assetManager().draftTargetPath(draftName, materialName)
+         | kdl::transform([](const auto&) {});
+}
+
+Result<void> PaintSession::saveDraft(
+  const std::string& draftName, const std::string& materialName)
+{
+  contract_pre(isDraft(draftName));
+
+  auto& entry = *m_entries.at(kdl::str_to_lower(draftName));
+  auto& paintDocument = entry.document;
+  contract_pre(!paintDocument.strokeActive());
+
+  auto& map = m_document.map();
+  return map.assetManager().draftTargetPath(draftName, materialName)
+         | kdl::and_then([&](const auto& path) {
+             return fs::Disk::createDirectory(path.parent_path())
+                    | kdl::and_then([&](auto) {
+                        return saveFiles(
+                          path, paintDocument, needsLayerFile(paintDocument));
+                      });
+           })
+         | kdl::transform([&]() {
+             deleteDraftFile(draftName);
+             entry.isDraft = false;
+             paintDocument.markAsSaved();
+             renameEntry(draftName, materialName);
+             mdl::reloadAssets(map);
+             updateStamps(materialName, entry);
+             paintDocumentDidChangeNotifier(paintDocument, paint::PaintRect{});
+           });
+}
+
+void PaintSession::discardDraft(const std::string& draftName)
+{
+  contract_pre(isDraft(draftName));
+
+  deleteDraftFile(draftName);
+  removeEntry(draftName);
+  mdl::reloadAssets(m_document.map());
+}
+
+Result<std::filesystem::path> PaintSession::ownTexturePath(
+  const std::string& materialName) const
+{
+  return m_document.map().assetManager().textureFilePath(materialName)
+         | kdl::and_then([&](const auto& path) -> Result<std::filesystem::path> {
+             // A shader can show the texture of another material
+             const auto name = kdl::path_remove_extension(path).generic_string();
+             if (!kdl::ci::str_is_suffix(name, "/" + materialName))
+             {
+               return Error{fmt::format(
+                 "{} shows the file {}, which can belong to other textures.",
+                 materialName,
+                 path.filename().string())};
+             }
+             return path;
+           });
+}
+
+Result<std::filesystem::path> PaintSession::renamedTexturePath(
+  const std::string& materialName, const std::string& newMaterialName) const
+{
+  return m_document.map().assetManager().newTextureFilePath(newMaterialName)
+         | kdl::and_then([&](const auto&) { return ownTexturePath(materialName); })
+         | kdl::and_then([&](const auto& path) -> Result<std::filesystem::path> {
+             // The file stays in its mod and keeps its format
+             auto root = path;
+             for (const auto& component : std::filesystem::path{materialName})
+             {
+               contract_assert(!component.empty());
+               root = root.parent_path();
+             }
+             const auto result =
+               kdl::path_add_extension(root / newMaterialName, path.extension().string());
+             if (fs::Disk::pathInfo(result) != fs::PathInfo::Unknown)
+             {
+               return Error{
+                 fmt::format("The file {} exists already.", result.filename().string())};
+             }
+             return result;
+           });
+}
+
+Result<void> PaintSession::checkNewName(
+  const std::string& materialName, const std::string& newMaterialName) const
+{
+  return renamedTexturePath(materialName, newMaterialName)
+         | kdl::transform([](const auto&) {});
+}
+
+Result<void> PaintSession::rename(
+  const std::string& materialName, const std::string& newMaterialName)
+{
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  auto* entry = it != m_entries.end() ? it->second.get() : nullptr;
+  contract_pre(!entry || !entry->document.strokeActive());
+
+  // Saving must still warn about the changes of another program afterwards
+  const auto wasChanged = entry && fileWasChanged(materialName);
+
+  auto& map = m_document.map();
+  return renamedTexturePath(materialName, newMaterialName)
+         | kdl::and_then([&](const auto& newPath) {
+             return ownTexturePath(materialName) | kdl::and_then([&](const auto& path) {
+                      return moveTextureFiles(
+                        path, newPath, map.gameInfo().gameConfig.materialConfig.root);
+                    });
+           })
+         | kdl::transform([&]() {
+             renameEntry(materialName, newMaterialName);
+             mdl::reloadAssets(map);
+             if (entry && !entry->isDraft && !wasChanged)
+             {
+               updateStamps(newMaterialName, *entry);
+             }
+           });
+}
+
+Result<void> PaintSession::remove(
+  const std::string& materialName,
+  const std::function<Result<void>(const std::filesystem::path&)>& deleteFile)
+{
+  contract_pre(!isDraft(materialName));
+
+  auto& map = m_document.map();
+  return ownTexturePath(materialName) | kdl::and_then([&](const auto& path) {
+           const auto files =
+             textureFiles(path, map.gameInfo().gameConfig.materialConfig.root);
+           contract_assert(!files.empty());
+
+           return deleteFile(files.front()) | kdl::transform([&]() {
+                    // The texture is gone, so nothing needs the other files anymore
+                    for (const auto& file : files | std::views::drop(1))
+                    {
+                      deleteFile(file) | kdl::transform_error([&](const auto& e) {
+                        m_document.logger().warn() << e.msg;
+                      });
+                    }
+                    removeEntry(materialName);
+                    mdl::reloadAssets(map);
+                  });
+         });
 }
 
 paint::PaintRect PaintSession::edit(
@@ -634,28 +835,76 @@ Result<void> PaintSession::deleteAnimation(const std::string& materialName) cons
            [&]() { return deleteIfExists(importSettingsPath(files->strip)); });
 }
 
-Result<void> PaintSession::saveNewTexture(
-  const std::string& materialName, const paint::PaintDocument& document) const
+/** Makes sure that the textures in the folder for drafts can be used. */
+Result<void> PaintSession::mountDraftFolder()
 {
-  return m_document.map().assetManager().newTextureFilePath(materialName)
-         | kdl::and_then([&](const auto& path) {
-             return fs::Disk::createDirectory(path.parent_path())
-                    | kdl::and_then([&](auto) {
-                        return saveFiles(path, document, needsLayerFile(document));
-                      });
-           });
+  if (m_draftFolderPath.empty())
+  {
+    auto error = std::error_code{};
+    const auto tempPath = std::filesystem::temp_directory_path(error);
+    if (error)
+    {
+      return Error{fmt::format("There is no temporary folder: {}", error.message())};
+    }
+
+    auto random = std::random_device{};
+    auto path = std::filesystem::path{};
+    do
+    {
+      path = tempPath / fmt::format("twite-{:08x}", random());
+    } while (fs::Disk::pathInfo(path) != fs::PathInfo::Unknown);
+
+    if (auto result = fs::Disk::createDirectory(path); result.is_error())
+    {
+      return Error{fmt::format("Could not create the folder {}", path)};
+    }
+    m_draftFolderPath = std::move(path);
+  }
+
+  // The asset manager can be another one than the last time
+  m_document.map().assetManager().setDraftFolderPath(m_draftFolderPath);
+  return kdl::void_success;
 }
 
-Result<void> PaintSession::loadNewMaterial(const std::string& materialName)
+void PaintSession::deleteDraftFile(const std::string& draftName) const
 {
-  auto& map = m_document.map();
-  mdl::reloadAssets(map);
-  if (!map.assetManager().materialManager().material(materialName))
+  ownTexturePath(draftName)
+    | kdl::and_then([](const auto& path) { return deleteIfExists(path); })
+    | kdl::transform_error([&](const auto& e) { m_document.logger().warn() << e.msg; });
+}
+
+void PaintSession::renameEntry(
+  const std::string& materialName, const std::string& newMaterialName)
+{
+  // Also if only the case of the name changes
+  if (auto node = m_entries.extract(kdl::str_to_lower(materialName)))
   {
-    return Error{
-      fmt::format("The texture {} was saved, but it could not be loaded.", materialName)};
+    node.key() = kdl::str_to_lower(newMaterialName);
+    m_entries.insert(std::move(node));
   }
-  return kdl::void_success;
+  if (materialName != newMaterialName)
+  {
+    materialWasRenamedNotifier(materialName, newMaterialName);
+  }
+}
+
+void PaintSession::removeEntry(const std::string& materialName)
+{
+  materialWillBeRemovedNotifier(materialName);
+  m_entries.erase(kdl::str_to_lower(materialName));
+}
+
+/** The files contain what the paint document knows. */
+void PaintSession::updateStamps(const std::string& materialName, Entry& entry)
+{
+  entry.fileStamp = fileStamp(materialName);
+  if (entry.layerFileStamp || needsLayerFile(entry.document))
+  {
+    entry.layerFileStamp = layerFileStamp(materialName);
+  }
+  entry.animationStamps = entry.animationStamps || entry.document.animation()
+                            ? std::optional{animationStamps(materialName)}
+                            : std::nullopt;
 }
 
 Result<PaintSession::LoadedDocument> PaintSession::loadPaintDocument(
@@ -869,7 +1118,7 @@ void PaintSession::updateReplacedTextures()
     }
 
     entry->textureResourceId = material->textureResource().id();
-    if (!entry->document.isModified())
+    if (!isModified(materialName))
     {
       loadPaintDocument(materialName) | kdl::transform([&](auto loaded) {
         entry->fileStamp = std::move(loaded.fileStamp);

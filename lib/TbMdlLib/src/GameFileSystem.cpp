@@ -101,6 +101,11 @@ void GameFileSystem::initialize(
   removeUnmountedImages();
 }
 
+void GameFileSystem::addFolder(const std::filesystem::path& path, Logger& logger)
+{
+  addFileSystemPath(path, logger);
+}
+
 Result<std::filesystem::path> GameFileSystem::makeAbsolute(
   const std::filesystem::path& path) const
 {
