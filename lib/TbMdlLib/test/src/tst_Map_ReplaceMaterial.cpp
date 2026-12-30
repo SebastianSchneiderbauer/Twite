@@ -25,10 +25,19 @@
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
 #include "mdl/Map_Groups.h"
+#include "mdl/Map_NodeLocking.h"
+#include "mdl/Map_NodeVisibility.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/TestFactory.h"
+#include "mdl/UpdateBrushFaceAttributes.h"
+
+#include "kd/ranges/to.h"
+
+#include <ranges>
+#include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -83,6 +92,53 @@ TEST_CASE("Map_ReplaceMaterial")
     CHECK(replaceMaterial(map, facesWithMaterial(map, "wall"), "wall_2"));
     CHECK(facesWithMaterial(map, "wall").empty());
     CHECK(facesWithMaterial(map, "wall_2").size() == 12);
+
+    // The selection must survive, whichever group is in front
+    for (auto* node :
+         facesWithMaterial(map, "wall_2") | std::views::filter([](const auto& f) {
+           return f.faceIndex() == 0;
+         }) | std::views::transform([](const auto& f) {
+           return f.node().containingGroup();
+         }) | kdl::ranges::to<std::vector>())
+    {
+      deselectAll(map);
+      selectNodes(map, {node});
+      const auto name = facesWithMaterial(map, "wall").empty() ? "wall" : "wall_2";
+      const auto oldName = name == std::string{"wall"} ? "wall_2" : "wall";
+      CHECK(replaceMaterial(map, facesWithMaterial(map, oldName), name));
+      CHECK(facesWithMaterial(map, name).size() == 12);
+      CHECK(map.selection().nodes == std::vector<Node*>{node});
+      CHECK(selectedFacesWithMaterial(map, name).size() == 6);
+    }
+  }
+
+  SECTION("replaces the material of hidden and locked faces")
+  {
+    hideNodes(map, {wallNode});
+    lockNodes(map, {floorNode});
+    CHECK(replaceMaterial(map, facesWithMaterial(map, "wall"), "wall_2"));
+    CHECK(facesWithMaterial(map, "wall_2").size() == 6);
+    CHECK(replaceMaterial(map, facesWithMaterial(map, "floor"), "wall_2"));
+    CHECK(facesWithMaterial(map, "wall_2").size() == 12);
+    CHECK(wallNode->hidden());
+    CHECK(floorNode->locked());
+  }
+
+  SECTION("changes every face in its own way")
+  {
+    CHECK(updateBrushFaces(
+      map,
+      "Update",
+      {
+        {{*wallNode, 1}, {.materialName = "a", .xOffset = SetValue{3.0f}}},
+        {{*floorNode, 0}, {.materialName = "b"}},
+        {{*wallNode, 0}, {.materialName = "c"}},
+      }));
+    CHECK(wallNode->brush().face(0).materialName() == "c");
+    CHECK(wallNode->brush().face(1).materialName() == "a");
+    CHECK(wallNode->brush().face(1).uvAttributes().offset.x() == 3.0f);
+    CHECK(floorNode->brush().face(0).materialName() == "b");
+    CHECK(updateBrushFaces(map, "Update", {}));
   }
 }
 

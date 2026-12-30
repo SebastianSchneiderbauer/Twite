@@ -19,20 +19,23 @@
 
 #include "mdl/Map_ReplaceMaterial.h"
 
+#include "base/Logger.h"
+#include "mdl/ApplyAndSwap.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
+#include "mdl/BrushNode.h"
+#include "mdl/LinkedGroupUtils.h"
 #include "mdl/Map.h"
-#include "mdl/Map_Brushes.h"
-#include "mdl/Map_Selection.h"
 #include "mdl/NodeQueries.h"
-#include "mdl/PushSelection.h"
-#include "mdl/Transaction.h"
-#include "mdl/UpdateBrushFaceAttributes.h" // IWYU pragma: keep
-#include "mdl/WorldNode.h"                 // IWYU pragma: keep
+#include "mdl/UpdateBrushFaceAttributes.h"
+#include "mdl/WorldNode.h" // IWYU pragma: keep
 
+#include "kd/contracts.h"
 #include "kd/ranges/to.h"
+#include "kd/result.h"
 #include "kd/string_compare.h"
 
+#include <algorithm>
 #include <ranges>
 
 namespace tb::mdl
@@ -62,32 +65,46 @@ std::vector<BrushFaceHandle> selectedFacesWithMaterial(
   return filterFaces(map.selection().allBrushFaces(), materialName);
 }
 
+bool updateBrushFaces(
+  Map& map,
+  const std::string& commandName,
+  std::vector<std::pair<BrushFaceHandle, UpdateBrushFaceAttributes>> updates)
+{
+  // The other groups of a link set get new nodes, so the selected ones must be changed
+  std::ranges::stable_partition(updates, [](const auto& update) {
+    return update.first.face().selected() || update.first.node().transitivelySelected();
+  });
+
+  const auto faces =
+    faceSelectionWithLinkedGroupConstraints(
+      map.worldNode(), updates | std::views::keys | kdl::ranges::to<std::vector>())
+      .facesToSelect;
+
+  // The faces are a part of the updates in the same order, and are changed one by one
+  auto face = faces.begin();
+  auto update = updates.begin();
+  return applyAndSwap(map, commandName, faces, [&](auto& brushFace) {
+    update = std::ranges::find(
+      update, updates.end(), *face, [](const auto& u) { return u.first; });
+    contract_assert(update != updates.end());
+
+    ++face;
+    return evaluate(update->second, brushFace) | kdl::if_error([&](const auto& e) {
+             map.logger().error() << "Could not set face attributes: " << e.msg;
+           })
+           | kdl::is_success();
+  });
+}
+
 bool replaceMaterial(
   Map& map, const std::vector<BrushFaceHandle>& faces, const std::string& materialName)
 {
-  if (faces.empty())
-  {
-    return true;
-  }
-
-  auto transaction = Transaction{map, "Replace Material"};
-  auto success = false;
-  {
-    // Restores the selection as a part of the transaction
-    const auto pushSelection = PushSelection{map};
-
-    deselectAll(map);
-    // This selects only one group of a link set, and the others are updated from it
-    selectBrushFaces(map, faces);
-    success = setBrushFaceAttributes(map, {.materialName = materialName});
-  }
-
-  if (!success)
-  {
-    transaction.cancel();
-    return false;
-  }
-  return transaction.commit();
+  return updateBrushFaces(
+    map,
+    "Replace Material",
+    faces | std::views::transform([&](const auto& face) {
+      return std::pair{face, UpdateBrushFaceAttributes{.materialName = materialName}};
+    }) | kdl::ranges::to<std::vector>());
 }
 
 } // namespace tb::mdl

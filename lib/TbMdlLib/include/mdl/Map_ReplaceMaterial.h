@@ -20,12 +20,14 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tb::mdl
 {
 class BrushFaceHandle;
 class Map;
+struct UpdateBrushFaceAttributes;
 
 /** Returns all faces in the map that have the given material. */
 std::vector<BrushFaceHandle> facesWithMaterial(Map& map, const std::string& materialName);
@@ -35,11 +37,18 @@ std::vector<BrushFaceHandle> selectedFacesWithMaterial(
   const Map& map, const std::string& materialName);
 
 /**
- * Assigns another material to the given faces in one undo step and keeps the selection.
+ * Changes the attributes of the given faces in one undo step. This doesn't depend on the
+ * selection, so it works for hidden and locked faces, too.
  *
  * Unlike for other changes to faces, the faces can be in several groups of the same link
- * set, because all of these groups change in the same way.
+ * set. Only one of these groups is changed then, and the others are updated from it.
  */
+bool updateBrushFaces(
+  Map& map,
+  const std::string& commandName,
+  std::vector<std::pair<BrushFaceHandle, UpdateBrushFaceAttributes>> updates);
+
+/** Assigns another material to the given faces, see updateBrushFaces. */
 bool replaceMaterial(
   Map& map, const std::vector<BrushFaceHandle>& faces, const std::string& materialName);
 
