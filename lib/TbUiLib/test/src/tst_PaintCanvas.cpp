@@ -317,7 +317,9 @@ TEST_CASE("PaintCanvas")
     {
       canvas.setTiled(false);
       CHECK(canvas.zoom() == Catch::Approx(12.0));
-      CHECK(colorAt(canvas, {-1, 2}) == canvas.palette().color(QPalette::Base));
+      // The colours of the system can be more precise than those of an image
+      CHECK(
+        colorAt(canvas, {-1, 2}).rgb() == canvas.palette().color(QPalette::Base).rgb());
     }
   }
 
