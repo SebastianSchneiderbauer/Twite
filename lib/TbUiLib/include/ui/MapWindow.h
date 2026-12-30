@@ -84,6 +84,7 @@ class PaintSession;
 class SignalDelayer;
 class SwitchableMapViewContainer;
 class TextureEditor;
+class TextureFileActions;
 class Tool;
 
 class MapWindow : public QMainWindow
@@ -231,6 +232,12 @@ private:
   bool confirmOrDiscardTextureChanges();
   bool saveTexture(const std::string& materialName);
   bool saveTargetsTexture() const;
+
+  /**
+   * Asks whether to save the new textures that faces of the map have. Returns whether the
+   * map should be saved.
+   */
+  bool confirmUnsavedTexturesInMap();
   bool confirmRevertDocument();
 
 public:
@@ -377,6 +384,9 @@ public:
   bool infoPanelVisible() const;
 
   void toggleTextureEditor();
+
+  /** Saves, renames and deletes textures. */
+  TextureFileActions& textureFileActions();
 
   bool canForkTexture() const;
   void forkTexture();

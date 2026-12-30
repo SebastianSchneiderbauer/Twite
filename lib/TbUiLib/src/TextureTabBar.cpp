@@ -72,7 +72,11 @@ QString displayName(const TextureTab& tab)
 QString tabToolTip(const TextureTab& tab)
 {
   auto result = tab.name.empty() ? displayName(tab) : QString::fromStdString(tab.name);
-  if (tab.modified)
+  if (tab.draft)
+  {
+    result += "\n" + TextureTabBar::tr("This new texture isn't saved yet.");
+  }
+  else if (tab.modified)
   {
     result += "\n" + TextureTabBar::tr("This texture has unsaved changes.");
   }
@@ -192,7 +196,8 @@ public:
     setText(displayName(m_tab));
     setToolTip(tabToolTip(m_tab));
     setAccessibleName(m_tab.modified ? tr("%1, unsaved changes").arg(name) : name);
-    m_closeButton->setToolTip(tr("Close this tab"));
+    m_closeButton->setToolTip(
+      m_tab.draft ? tr("Discard this texture") : tr("Close this tab"));
     m_closeButton->setAccessibleName(tr("Close %1").arg(name));
     updateCloseButton();
     update();

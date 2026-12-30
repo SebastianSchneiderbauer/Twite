@@ -880,7 +880,7 @@ void ActionManager::createFileMenu()
   fileMenu.addItem(addAction(
     Action{
       "Menu/File/Fork Texture...",
-      "Fork Texture...",
+      "Fork Texture",
       ActionContext::Any,
       KeySequence{},
       [](auto& context) { context.mapWindow().forkTexture(); },

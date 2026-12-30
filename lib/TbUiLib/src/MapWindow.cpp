@@ -113,6 +113,7 @@
 #include "ui/Splitter.h"
 #include "ui/SwitchableMapViewContainer.h"
 #include "ui/TextureEditor.h"
+#include "ui/TextureFileActions.h"
 #include "ui/VertexTool.h"
 #include "ui/ViewUtils.h"
 #include "ui/WadUtils.h"
@@ -1027,6 +1028,10 @@ void MapWindow::bindEvents()
       QMessageBox::critical(this, tr("Import Image"), message);
     });
   connect(
+    m_textureEditor, &TextureEditor::forkFailed, this, [this](const auto& message) {
+      QMessageBox::critical(this, tr("Fork Texture"), message);
+    });
+  connect(
     m_gridChoice,
     QOverload<int>::of(&QComboBox::activated),
     this,
@@ -1077,8 +1082,48 @@ bool MapWindow::saveTargetsTexture() const
          && m_paintSession->isModified(m_textureEditor->materialName());
 }
 
+bool MapWindow::confirmUnsavedTexturesInMap()
+{
+  const auto names = m_textureEditor->fileActions().usedDrafts();
+  if (names.empty())
+  {
+    return true;
+  }
+
+  auto messageBox = QMessageBox{this};
+  messageBox.setObjectName("MapWindow_UnsavedTextures");
+  messageBox.setWindowTitle("Twite");
+  messageBox.setIcon(QMessageBox::Warning);
+  messageBox.setText(
+    names.size() == 1
+      ? tr("This map uses the texture %1, which isn't saved yet.")
+          .arg(QString::fromStdString(names.front()))
+      : tr("This map uses %1 textures that aren't saved yet.").arg(names.size()));
+  messageBox.setInformativeText(
+    tr("Without them, their faces are blank when the map is opened again."));
+
+  auto* saveButton = messageBox.addButton(tr("Save Textures..."), QMessageBox::AcceptRole);
+  auto* mapButton = messageBox.addButton(tr("Save Map Only"), QMessageBox::ActionRole);
+  messageBox.addButton(QMessageBox::Cancel);
+  messageBox.setDefaultButton(saveButton);
+  messageBox.exec();
+
+  if (messageBox.clickedButton() == saveButton)
+  {
+    m_textureEditor->canvas().finishStroke();
+    return std::ranges::all_of(
+      names, [&](const auto& name) { return saveTexture(name); });
+  }
+  return messageBox.clickedButton() == mapButton;
+}
+
 bool MapWindow::saveTexture(const std::string& materialName)
 {
+  if (m_paintSession->isDraft(materialName))
+  {
+    return m_textureEditor->fileActions().saveDraft(materialName);
+  }
+
   if (m_paintSession->fileWasChanged(materialName))
   {
     auto messageBox = QMessageBox{this};
@@ -1120,6 +1165,11 @@ bool MapWindow::saveDocument()
 
   if (map.persistent())
   {
+    if (!confirmUnsavedTexturesInMap())
+    {
+      return false;
+    }
+
     const auto startTime = std::chrono::high_resolution_clock::now();
     return map.save() | kdl::transform([&]() {
              const auto endTime = std::chrono::high_resolution_clock::now();
@@ -1145,6 +1195,11 @@ bool MapWindow::saveDocument()
 
 bool MapWindow::saveDocumentAs()
 {
+  if (!confirmUnsavedTexturesInMap())
+  {
+    return false;
+  }
+
   auto& map = m_document->map();
 
   const auto defaultPath =
@@ -1314,6 +1369,11 @@ bool MapWindow::confirmOrDiscardTextureChanges()
   {
     return std::ranges::all_of(
       materialNames, [&](const auto& materialName) { return saveTexture(materialName); });
+  }
+  if (result == QMessageBox::Discard)
+  {
+    // Otherwise, the map would be saved with textures that don't exist
+    m_textureEditor->fileActions().discardAllDrafts();
   }
   return result == QMessageBox::Discard;
 }
@@ -2265,6 +2325,11 @@ bool MapWindow::infoPanelVisible() const
   return m_infoPanel->isVisible();
 }
 
+TextureFileActions& MapWindow::textureFileActions()
+{
+  return m_textureEditor->fileActions();
+}
+
 bool MapWindow::canForkTexture() const
 {
   return !m_textureEditor->isHidden() && m_textureEditor->canFork();
@@ -2272,7 +2337,7 @@ bool MapWindow::canForkTexture() const
 
 void MapWindow::forkTexture()
 {
-  m_textureEditor->startFork();
+  m_textureEditor->fork();
 }
 
 void MapWindow::newTexture()

@@ -24,10 +24,8 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 #include "ui/ViewConstants.h"
@@ -43,6 +41,7 @@ namespace tb::ui
 namespace
 {
 
+constexpr auto MaxFormWidth = 420;
 constexpr auto MaxTextureSize = 4096;
 constexpr auto SuggestedSizes = std::array{16, 32, 64, 128, 256};
 constexpr auto DefaultSize = TextureSize{64, 64};
@@ -72,11 +71,6 @@ QString formatSize(const TextureSize& size)
 {
   return QObject::tr("%1 x %2").arg(size.width).arg(size.height);
 }
-
-// The entries of the list of folders
-constexpr auto CurrentFolder = 0;
-constexpr auto ChosenFolder = 1;
-constexpr auto OtherFolder = 2;
 
 QComboBox* createOptionBox(const QString& objectName, const QString& toolTip)
 {
@@ -150,32 +144,6 @@ TextureSize defaultImportSize(const TextureSize& size)
            : powerOfTwoSize(size, DefaultImportSize);
 }
 
-std::string suggestCopyName(
-  const std::string& name, const std::function<bool(const std::string&)>& isTaken)
-{
-  auto baseName = name;
-  auto number = size_t(2);
-
-  // Continue counting if the name ends with a number already. Longer numbers are
-  // something else, like a size or a date.
-  const auto lastOther = name.find_last_not_of("0123456789");
-  if (lastOther != std::string::npos && lastOther > 0 && name[lastOther] == '_')
-  {
-    const auto digits = name.substr(lastOther + 1);
-    if (!digits.empty() && digits.size() <= 2 && digits.front() != '0')
-    {
-      baseName = name.substr(0, lastOther);
-      number = std::stoul(digits) + 1;
-    }
-  }
-
-  while (isTaken(baseName + "_" + std::to_string(number)))
-  {
-    ++number;
-  }
-  return baseName + "_" + std::to_string(number);
-}
-
 NewTextureForm::NewTextureForm(QWidget* parent)
   : QWidget{parent}
 {
@@ -192,52 +160,14 @@ std::optional<TextureSize> NewTextureForm::textureSize() const
   return parseTextureSize(m_sizeComboBox->currentText());
 }
 
-std::string NewTextureForm::name() const
+bool NewTextureForm::useOnSelectedFaces() const
 {
-  const auto name = m_nameEdit->text().toStdString();
-  return name.empty() || folder().empty() ? name : folder() + "/" + name;
+  return m_facesComboBox->currentData().toBool();
 }
 
-const std::string& NewTextureForm::folder() const
+void NewTextureForm::startBlank()
 {
-  return m_chosenFolder ? *m_chosenFolder : m_currentFolder;
-}
-
-void NewTextureForm::setFolders(
-  std::string currentFolder, std::optional<std::string> chosenFolder)
-{
-  m_currentFolder = std::move(currentFolder);
-  m_chosenFolder = std::move(chosenFolder);
-  updateFolders();
-  emit textureChanged();
-}
-
-void NewTextureForm::updateFolders()
-{
-  const auto label = [](const auto& folder) {
-    return folder.empty() ? tr("Main folder") : QString::fromStdString(folder);
-  };
-
-  m_folderComboBox->clear();
-  m_folderComboBox->addItem(
-    tr("%1 (like the current texture)").arg(label(m_currentFolder)), CurrentFolder);
-  if (m_chosenFolder)
-  {
-    m_folderComboBox->addItem(label(*m_chosenFolder), ChosenFolder);
-  }
-  m_folderComboBox->addItem(tr("Choose Folder..."), OtherFolder);
-  m_folderComboBox->setCurrentIndex(m_chosenFolder ? 1 : 0);
-}
-
-TextureFaces NewTextureForm::faces() const
-{
-  return copiesFace() ? TextureFaces::Selected
-                      : TextureFaces(m_facesComboBox->currentData().toInt());
-}
-
-void NewTextureForm::start(const Mode mode, const std::string& name)
-{
-  if (mode == Mode::Blank && m_mode == Mode::Import)
+  if (std::exchange(m_mode, Mode::Blank) == Mode::Import)
   {
     auto sizes = std::vector<TextureSize>{};
     for (const auto size : SuggestedSizes)
@@ -246,40 +176,29 @@ void NewTextureForm::start(const Mode mode, const std::string& name)
     }
     setSizes(sizes, DefaultSize);
   }
+  start(Mode::Blank);
+}
 
+void NewTextureForm::start(const Mode mode)
+{
   m_mode = mode;
-  m_fieldLayout->setRowVisible(m_sizeRow, m_mode != Mode::Copy);
   m_cropComboBox->setVisible(m_mode == Mode::Import);
   m_scalingComboBox->setVisible(m_mode == Mode::Import);
   m_fieldLayout->setRowVisible(m_colorsRow, m_mode == Mode::Import);
-  m_acceptButton->setText(
-    m_mode == Mode::Copy    ? tr("Fork")
-    : m_mode == Mode::Blank ? tr("Create")
-                            : tr("Import"));
-
-  const auto text = QString::fromStdString(name);
-  m_nameEdit->setText(text);
-  m_nameEdit->setFocus();
-  m_nameEdit->selectAll();
+  m_acceptButton->setText(m_mode == Mode::Blank ? tr("Create") : tr("Import"));
   m_facesChosen = false;
-  m_wholeTextureChosen = false;
-  {
-    // Forgets the previous copy without telling anyone, the form isn't ready yet
-    const auto blocker = QSignalBlocker{m_partComboBox};
-    m_partComboBox->clear();
-  }
-  setCopySizes({0, 0}, std::nullopt);
+  m_sizeComboBox->setFocus();
+  emit textureChanged();
 }
 
 void NewTextureForm::startImport(
-  const std::string& name,
   const TextureSize& imageSize,
   std::vector<RgbaB> palette,
   const std::string& paletteName)
 {
   m_imageSize = imageSize;
   m_palette = std::move(palette);
-  start(Mode::Import, name);
+  start(Mode::Import);
 
   setSizes(suggestImportSizes(imageSize), defaultImportSize(imageSize));
   m_cropComboBox->setCurrentIndex(0);
@@ -364,58 +283,16 @@ void NewTextureForm::updateImportOptions()
   }
 }
 
-void NewTextureForm::setCopySizes(
-  const TextureSize& textureSize, const std::optional<TextureSize>& faceSize)
-{
-  const auto copiedFace = copiesFace();
-  {
-    const auto blocker = QSignalBlocker{m_partComboBox};
-    m_partComboBox->clear();
-    if (m_mode == Mode::Copy && faceSize)
-    {
-      m_partComboBox->addItem(
-        tr("Whole texture (%1)").arg(formatSize(textureSize)), false);
-      m_partComboBox->addItem(tr("Selected face (%1)").arg(formatSize(*faceSize)), true);
-      m_partComboBox->setCurrentIndex(m_wholeTextureChosen ? 0 : 1);
-    }
-  }
-  m_fieldLayout->setRowVisible(m_partComboBox, m_partComboBox->count() > 0);
-
-  updateFacesRow();
-  if (copiesFace() != copiedFace)
-  {
-    emit textureChanged();
-  }
-}
-
-bool NewTextureForm::copiesFace() const
-{
-  return m_mode == Mode::Copy && m_partComboBox->currentData().toBool();
-}
-
-/** The other faces don't show the same part, so they can't use the texture. */
-void NewTextureForm::updateFacesRow()
-{
-  m_fieldLayout->setRowVisible(m_facesComboBox, !copiesFace());
-}
-
-void NewTextureForm::setFaceCounts(const size_t selectedFaces, const size_t allFaces)
+void NewTextureForm::setSelectedFaceCount(const size_t count)
 {
   const auto chosenFaces = m_facesComboBox->currentData();
 
   m_facesComboBox->clear();
-  if (selectedFaces > 0)
+  if (count > 0)
   {
-    m_facesComboBox->addItem(
-      tr("Selected faces (%1)").arg(selectedFaces), int(TextureFaces::Selected));
+    m_facesComboBox->addItem(tr("Selected faces (%1)").arg(count), true);
   }
-  m_facesComboBox->addItem(tr("No faces"), int(TextureFaces::None));
-  if (allFaces > 0)
-  {
-    m_facesComboBox->addItem(
-      tr("All faces with this texture (%1)").arg(allFaces), int(TextureFaces::All));
-  }
-
+  m_facesComboBox->addItem(tr("No faces"), false);
   m_facesComboBox->setCurrentIndex(
     m_facesChosen ? std::max(0, m_facesComboBox->findData(chosenFaces)) : 0);
 }
@@ -469,18 +346,6 @@ void NewTextureForm::keyPressEvent(QKeyEvent* event)
 
 void NewTextureForm::createGui()
 {
-  m_nameEdit = new QLineEdit{};
-  m_nameEdit->setObjectName("NewTextureForm_Name");
-
-  m_folderComboBox = createOptionBox(
-    "NewTextureForm_Folder",
-    tr("A folder that you choose is used for all new textures until you change it"));
-  updateFolders();
-
-  m_partComboBox = createOptionBox(
-    "NewTextureForm_Part",
-    tr("A copy of a face has the size of that face, and is lined up already"));
-
   m_sizeComboBox = new QComboBox{};
   m_sizeComboBox->setObjectName("NewTextureForm_Size");
   m_sizeComboBox->setEditable(true);
@@ -522,16 +387,13 @@ void NewTextureForm::createGui()
   m_messageLabel->hide();
 
   auto* cancelButton = new QPushButton{tr("Cancel")};
-  m_acceptButton = new QPushButton{tr("Fork")};
+  m_acceptButton = new QPushButton{tr("Create")};
   m_acceptButton->setObjectName("NewTextureForm_Accept");
   m_acceptButton->setDefault(true);
 
   m_fieldLayout = new QFormLayout{};
   m_fieldLayout->setContentsMargins(0, 0, 0, 0);
   m_fieldLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-  m_fieldLayout->addRow(tr("New name"), m_nameEdit);
-  m_fieldLayout->addRow(tr("Folder"), m_folderComboBox);
-  m_fieldLayout->addRow(tr("Part"), m_partComboBox);
   m_fieldLayout->addRow(tr("Size"), m_sizeRow);
   m_fieldLayout->addRow(tr("Colors"), m_colorsRow);
   m_fieldLayout->addRow(tr("Use on"), m_facesComboBox);
@@ -542,40 +404,28 @@ void NewTextureForm::createGui()
   buttonLayout->addWidget(cancelButton);
   buttonLayout->addWidget(m_acceptButton);
 
-  auto* layout = new QVBoxLayout{};
+  auto* columnLayout = new QVBoxLayout{};
+  columnLayout->setContentsMargins(0, 0, 0, 0);
+  columnLayout->addLayout(m_fieldLayout);
+  columnLayout->addWidget(m_messageLabel);
+  columnLayout->addLayout(buttonLayout);
+
+  // The pane can be much wider than the fields need
+  auto* column = new QWidget{};
+  column->setLayout(columnLayout);
+  column->setMaximumWidth(MaxFormWidth);
+
+  auto* layout = new QHBoxLayout{};
   layout->setContentsMargins(
     LayoutConstants::WideHMargin,
     LayoutConstants::MediumVMargin,
     LayoutConstants::WideHMargin,
     LayoutConstants::WideVMargin);
-  layout->addLayout(m_fieldLayout);
-  layout->addWidget(m_messageLabel);
-  layout->addLayout(buttonLayout);
+  layout->addWidget(column, 1000);
+  layout->addStretch(1);
   setLayout(layout);
-  m_fieldLayout->setRowVisible(m_partComboBox, false);
 
-  // The form changes the entries silently, so this is always a choice of the user. It's
-  // stored first because the listeners can call setCopySizes.
-  connect(m_partComboBox, &QComboBox::currentIndexChanged, this, [&]() {
-    m_wholeTextureChosen = !copiesFace();
-    updateFacesRow();
-    emit textureChanged();
-  });
   connect(m_facesComboBox, &QComboBox::activated, this, [&]() { m_facesChosen = true; });
-  connect(m_folderComboBox, &QComboBox::activated, this, [&]() {
-    const auto choice = m_folderComboBox->currentData().toInt();
-    // Whoever listens decides, and sets the folders again if they change
-    updateFolders();
-    if (choice == OtherFolder)
-    {
-      emit chooseFolderRequested();
-    }
-    else if (choice == CurrentFolder && m_chosenFolder)
-    {
-      emit currentFolderRequested();
-    }
-  });
-  connect(m_nameEdit, &QLineEdit::textChanged, this, &NewTextureForm::textureChanged);
   connect(
     m_sizeComboBox,
     &QComboBox::currentTextChanged,

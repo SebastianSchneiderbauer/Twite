@@ -35,11 +35,13 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 class QLabel;
+class QMenu;
 class QPoint;
 class QStackedLayout;
 class QTimer;
@@ -47,7 +49,6 @@ class QToolButton;
 
 namespace tb::mdl
 {
-class BrushFaceHandle;
 struct SelectionChange;
 } // namespace tb::mdl
 
@@ -69,7 +70,9 @@ class PaintLayerPanel;
 class PaintSession;
 class PaintToolOptions;
 class SlidePanel;
+class TextureFileActions;
 class TextureTabBar;
+enum class ForkTarget;
 struct NamedImage;
 
 /**
@@ -103,15 +106,19 @@ private:
 
   MapDocument& m_document;
   PaintSession& m_paintSession;
+  std::unique_ptr<TextureFileActions> m_fileActions;
 
   std::vector<Tab> m_tabs;
   std::optional<size_t> m_currentTab;
 
-  // New textures go into the same folder as this one
+  // Kept if an empty tab is shown. New textures go into the same folder as this one.
   std::string m_lastMaterialName;
 
   // Empty if no texture is shown
   std::string m_materialName;
+
+  // The suggested name of the image that is being imported
+  std::string m_importName;
 
   // Says why the texture can't be saved, or empty if it can be
   QString m_saveError;
@@ -181,6 +188,7 @@ private:
   QWidget* m_header = nullptr;
   ElidedLabel* m_nameLabel = nullptr;
   QToolButton* m_forkButton = nullptr;
+  QMenu* m_forkMenu = nullptr;
   QToolButton* m_layersButton = nullptr;
   QToolButton* m_animateButton = nullptr;
   PaintToolBar* m_toolBar = nullptr;
@@ -212,6 +220,9 @@ public:
   /** The map document and the paint session must outlive this pane. */
   TextureEditor(
     MapDocument& document, PaintSession& paintSession, QWidget* parent = nullptr);
+  ~TextureEditor() override;
+
+  TextureFileActions& fileActions();
 
   /** The material whose texture is shown, or an empty string. */
   const std::string& materialName() const;
@@ -266,10 +277,14 @@ public:
 
   bool canFork() const;
 
-  /** Asks for the name of a copy of the texture. */
-  void startFork();
+  /**
+   * Creates a copy of the texture and shows it. It's a draft, that is, it only gets a
+   * file when the user saves it, and it's gone when its tab is closed.
+   */
+  void fork();
+  void fork(ForkTarget target);
 
-  /** Asks for the name and the size of a new texture. */
+  /** Asks for the size of a new texture, which is a draft, too. */
   void startNew();
 
   /** Asks how to turn the image into a new texture, and shows a preview. */
@@ -277,13 +292,6 @@ public:
 
   /** Reads an image file and starts the import. */
   void startImport(const std::filesystem::path& path);
-
-  /**
-   * Creates all new textures of this game in the given folder on the disk from now on, or
-   * beside the current texture if it's empty. Shows a message in the form if the folder
-   * cannot be used.
-   */
-  void setNewTextureFolder(const std::filesystem::path& folderPath);
 
   /**
    * Whether there is an image on the clipboard and the focus isn't in a text field.
@@ -303,6 +311,7 @@ signals:
   /** The user wants to choose an image file. */
   void importRequested();
   void importFailed(const QString& message);
+  void forkFailed(const QString& message);
 
 protected:
   void showEvent(QShowEvent* event) override;
@@ -369,23 +378,14 @@ private:
 
   bool isImporting() const;
   bool materialExists(const std::string& materialName) const;
-
-  /** A name in the folder of the current texture. */
-  std::string suggestNewName(const std::string& name) const;
-
-  /** Offers the folder of the given material, and the one that the user chose. */
-  void updateFormFolders(const std::string& materialName);
-  void chooseNewTextureFolder();
+  void updateForkMenu();
   void updateForm();
   void updateFormFaces();
   void updateFormMessage();
 
-  /** The selected face if it's the only one and it has the texture that is shown. */
-  std::optional<mdl::BrushFaceHandle> faceToFork() const;
-
   /**
-   * Outlines the pixels that can be seen in the map while a face is forked, and as long
-   * as only one face is selected or uses the texture.
+   * Outlines the pixels that can be seen in the map, as long as only one face is selected
+   * or uses the texture.
    */
   void updateFaceOutline();
   void createTexture();

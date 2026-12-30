@@ -25,10 +25,12 @@
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QSlider>
+#include <QTimer>
 #include <QToolButton>
 #include <QWindow>
 #include <QtTest/QTest>
@@ -38,12 +40,14 @@
 #include "gl/GlManager.h"
 #include "gl/ResourceManager.h"
 #include "mdl/BrushBuilder.h"
+#include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
 #include "mdl/EntityNode.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
+#include "mdl/Map_NodeVisibility.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/Map_Selection.h"
@@ -70,6 +74,8 @@
 #include "ui/PaintToolOptions.h"
 #include "ui/ReadImage.h"
 #include "ui/TextureEditor.h"
+#include "ui/TextureFileActions.h"
+#include "ui/TextureNameDialog.h"
 #include "ui/TextureTabBar.h"
 
 #include "kd/ranges/contains.h"
@@ -77,6 +83,7 @@
 #include "kd/vector_utils.h"
 
 #include <array>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -154,6 +161,24 @@ TEST_CASE("suggestCopyName")
   CHECK(suggest("_1", {}) == "_1_2");
 }
 
+TEST_CASE("suggestForkName")
+{
+  const auto suggest = [](
+                         const std::string& name, const std::vector<std::string>& taken) {
+    return suggestForkName(name, [&](const auto& candidate) {
+      return kdl::ranges::contains(taken, candidate);
+    });
+  };
+
+  CHECK(suggest("wall", {}) == "wall_fork");
+  CHECK(suggest("wall_2", {}) == "wall_2_fork");
+  CHECK(suggest("wall", {"wall_fork"}) == "wall_fork_2");
+  CHECK(suggest("wall_fork", {"wall_fork"}) == "wall_fork_2");
+  CHECK(suggest("wall_fork_2", {"wall_fork", "wall_fork_2"}) == "wall_fork_3");
+  CHECK(suggest("wall_forked", {}) == "wall_forked_fork");
+  CHECK(suggest("_fork", {}) == "_fork_fork");
+}
+
 TEST_CASE("parseTextureSize")
 {
   CHECK(parseTextureSize("64 x 128") == TextureSize{64, 128});
@@ -213,6 +238,19 @@ TEST_CASE("TextureEditor")
       static_cast<ElidedLabel*>(editor.findChild<QWidget*>("TextureEditor_Name"));
     REQUIRE(message != nullptr);
     REQUIRE(name != nullptr);
+
+    const auto closeTab = [&]() {
+      auto* tabBar = editor.findChild<TextureTabBar*>();
+      const auto materialName = editor.materialName();
+      for (size_t i = 0; i < tabBar->tabs().size(); ++i)
+      {
+        if (tabBar->tabs()[i].name == materialName)
+        {
+          emit tabBar->tabCloseRequested(i);
+          break;
+        }
+      }
+    };
 
     SECTION("only reads textures while it's visible")
     {
@@ -779,7 +817,6 @@ TEST_CASE("TextureEditor")
     {
       auto* form = editor.findChild<NewTextureForm*>();
       auto* preview = editor.findChild<ImportPreview*>();
-      auto* nameEdit = editor.findChild<QLineEdit*>("NewTextureForm_Name");
       auto* sizeBox = editor.findChild<QComboBox*>("NewTextureForm_Size");
       auto* cropBox = editor.findChild<QComboBox*>("NewTextureForm_Crop");
       auto* scalingBox = editor.findChild<QComboBox*>("NewTextureForm_Scaling");
@@ -810,7 +847,6 @@ TEST_CASE("TextureEditor")
         CHECK(preview->isVisible());
         CHECK(!editor.canvas().isVisible());
         CHECK(!header->isEnabled());
-        CHECK(nameEdit->text() == "rust");
         CHECK(sizeBox->currentText() == "16 x 8");
         CHECK(!cropBox->isEnabled());
         CHECK(!scalingBox->isEnabled());
@@ -821,8 +857,9 @@ TEST_CASE("TextureEditor")
         {
           sizeBox->setEditText("8 x 4");
           button->click();
-          CHECK(env.fileExists("textures/rust.tga"));
           CHECK(editor.materialName() == "rust");
+          CHECK(session.isDraft("rust"));
+          CHECK(!env.fileExists("textures/rust.tga"));
           CHECK(editor.canvas().isVisible());
           CHECK(header->isEnabled());
 
@@ -944,15 +981,13 @@ TEST_CASE("TextureEditor")
         CHECK(preview->result().pixel(15, 0) == Blue);
       }
 
-      SECTION("only with a valid name and size")
+      SECTION("only with a valid size")
       {
         editor.startImport(makeImage(16, 8));
         sizeBox->setEditText("nothing");
         CHECK(!button->isEnabled());
         sizeBox->setEditText("8");
         CHECK(button->isEnabled());
-        nameEdit->setText("floor");
-        CHECK(!button->isEnabled());
       }
 
       SECTION("from files, the clipboard and other programs")
@@ -964,8 +999,9 @@ TEST_CASE("TextureEditor")
         };
 
         editor.startImport(wallPath);
-        CHECK(nameEdit->text() == "old_wall_2");
         CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 8, 4});
+        button->click();
+        CHECK(editor.materialName() == "old_wall_2");
 
         auto failure = QString{};
         QObject::connect(
@@ -997,19 +1033,21 @@ TEST_CASE("TextureEditor")
         QGuiApplication::sendEvent(&editor, &dropEvent);
         CHECK(dropEvent.isAccepted());
         CHECK(!dropHint->isVisible());
-        CHECK(nameEdit->text() == "floor_2");
         CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 16, 16});
+        button->click();
+        // The name is taken by the texture itself
+        CHECK(editor.materialName() == "floor_2");
+        editor.startImport(wallPath);
 
         auto image = QImage{3, 2, QImage::Format_RGB32};
         image.fill(Qt::red);
         QGuiApplication::clipboard()->setImage(image);
         // Text is pasted while the focus is in the form
-        nameEdit->setFocus();
+        sizeBox->setFocus();
         CHECK(!editor.canPaste());
         preview->canvas().setFocus();
         CHECK(editor.canPaste());
         editor.paste();
-        CHECK(nameEdit->text() == "image");
         CHECK(preview->result().bounds() == paint::PaintRect{0, 0, 3, 2});
         CHECK(preview->result().pixel(2, 1) == Red);
         QGuiApplication::clipboard()->clear();
@@ -1159,10 +1197,15 @@ TEST_CASE("TextureEditor")
         CHECK(editor.findChild<QPushButton*>("TextureEditor_Import")->isVisible());
 
         editor.findChild<QPushButton*>("TextureEditor_New")->click();
-        editor.findChild<QLineEdit*>("NewTextureForm_Name")->setText("panel");
         editor.findChild<QPushButton*>("NewTextureForm_Accept")->click();
-        CHECK(editor.openMaterials() == Names{"wall", "panel"});
-        CHECK(editor.materialName() == "panel");
+        CHECK(editor.openMaterials() == Names{"wall", "new"});
+        CHECK(editor.materialName() == "new");
+        CHECK(tabBar->tabs().back().draft);
+        CHECK(!tabBar->tabs().front().draft);
+
+        emit tabBar->tabCloseRequested(1);
+        CHECK(editor.openMaterials() == Names{"wall"});
+        CHECK(session.drafts().empty());
       }
 
       SECTION("save the lock and the brushes")
@@ -1204,25 +1247,15 @@ TEST_CASE("TextureEditor")
       const auto at = positionOf(editor.canvas(), 1, 1);
       drag(editor.canvas(), at, at);
 
-      auto* form = editor.findChild<NewTextureForm*>();
-      editor.startFork();
-      CHECK(form->copiesFace());
-      // The face shows more than the texture, so this includes copies of it
+      const auto offset = brushNode->brush().face(*topIndex).uvAttributes().offset;
+      editor.fork();
+
+      REQUIRE(editor.materialName() == "wall_fork");
+      CHECK(session.isDraft("wall_fork"));
       const auto& canvas = editor.canvas();
-      CHECK(canvas.faceOutline().size() == 4);
-      CHECK(canvas.faceOutline().boundingRect().size() == QSizeF{48, 80});
-
-      auto* partBox = editor.findChild<QComboBox*>("NewTextureForm_Part");
-      partBox->setCurrentIndex(0);
-      CHECK(canvas.faceOutline().isEmpty());
-      partBox->setCurrentIndex(1);
-      CHECK(!canvas.faceOutline().isEmpty());
-      editor.findChild<QPushButton*>("NewTextureForm_Accept")->click();
-
-      REQUIRE(editor.materialName() == "wall_2");
-      const auto& copy = *session.document("wall_2");
+      const auto& copy = *session.document("wall_fork");
       CHECK(copy.bounds() == paint::PaintRect{0, 0, 48, 80});
-      CHECK(mdl::facesWithMaterial(map, "wall_2").size() == 1);
+      CHECK(mdl::facesWithMaterial(map, "wall_fork").size() == 1);
 
       // The stroke stays in the original, and the copy repeats it
       CHECK(session.isModified("wall"));
@@ -1240,10 +1273,161 @@ TEST_CASE("TextureEditor")
       mdl::deselectAll(map);
       CHECK(canvas.faceOutline().boundingRect() == QRectF{0, 0, 48, 80});
 
-      map.undoCommand();
-      map.undoCommand();
-      CHECK(mdl::facesWithMaterial(map, "wall_2").empty());
-      CHECK(canvas.faceOutline().isEmpty());
+      SECTION("and undoes it")
+      {
+        map.undoCommand();
+        map.undoCommand();
+        CHECK(mdl::facesWithMaterial(map, "wall_fork").empty());
+        CHECK(canvas.faceOutline().isEmpty());
+      }
+
+      SECTION("and discards it")
+      {
+        editor.fileActions().discardDraft("wall_fork");
+        CHECK(mdl::facesWithMaterial(map, "wall").size() == 6);
+        CHECK(brushNode->brush().face(*topIndex).uvAttributes().offset == offset);
+        CHECK(map.currentMaterialName() == "wall");
+        CHECK(editor.materialName() == "wall");
+      }
+
+      SECTION("even if it was forked twice")
+      {
+        mdl::selectBrushFaces(map, {{*brushNode, *topIndex}});
+        editor.fork();
+        CHECK(editor.materialName() == "wall_fork_2");
+
+        editor.fileActions().discardDraft("wall_fork");
+        CHECK(mdl::facesWithMaterial(map, "wall_fork_2").size() == 1);
+        editor.fileActions().discardDraft("wall_fork_2");
+        CHECK(mdl::facesWithMaterial(map, "wall").size() == 6);
+        CHECK(brushNode->brush().face(*topIndex).uvAttributes().offset == offset);
+      }
+    }
+
+    SECTION("forks the whole texture of a single face")
+    {
+      auto* wallNode = dynamic_cast<mdl::BrushNode*>(
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall")));
+      REQUIRE(wallNode != nullptr);
+      editor.show();
+      mdl::selectBrushFaces(map, {{*wallNode, 0}});
+
+      editor.fork(ForkTarget::SelectedFaces);
+      REQUIRE(editor.materialName() == "wall_fork");
+      CHECK(session.document("wall_fork")->bounds() == paint::PaintRect{0, 0, 8, 4});
+      CHECK(mdl::facesWithMaterial(map, "wall_fork").size() == 1);
+
+      auto failure = QString{};
+      QObject::connect(
+        &editor, &TextureEditor::forkFailed, &editor, [&](const auto& failedMessage) {
+          failure = failedMessage;
+        });
+      mdl::deselectAll(map);
+      editor.fork(ForkTarget::SelectedFace);
+      CHECK(!failure.isEmpty());
+      CHECK(editor.materialName() == "wall_fork");
+    }
+
+    SECTION("renames and deletes textures")
+    {
+      auto* wallNode =
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+      auto* hiddenNode =
+        mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+      mdl::hideNodes(map, {hiddenNode});
+      auto& actions = editor.fileActions();
+      editor.show();
+      map.setCurrentMaterialName("wall");
+      REQUIRE(editor.materialName() == "wall");
+
+      SECTION("and everything in the map follows")
+      {
+        mdl::selectNodes(map, {wallNode});
+        REQUIRE(actions.rename("wall", "base/brick").is_success());
+        CHECK(env.fileExists("textures/base/brick.tga"));
+        CHECK(!env.fileExists("textures/wall.tga"));
+        CHECK(mdl::facesWithMaterial(map, "wall").empty());
+        CHECK(mdl::facesWithMaterial(map, "base/brick").size() == 12);
+        CHECK(map.currentMaterialName() == "base/brick");
+        CHECK(editor.openMaterials() == std::vector<std::string>{"base/brick"});
+        CHECK(map.selection().nodes == std::vector<mdl::Node*>{wallNode});
+        CHECK(hiddenNode->hidden());
+
+        CHECK(actions.rename("base/brick", "floor").is_error());
+        CHECK(mdl::facesWithMaterial(map, "base/brick").size() == 12);
+      }
+
+      SECTION("and forks remember the new name")
+      {
+        editor.fork(ForkTarget::AllFaces);
+        REQUIRE(actions.rename("wall", "brick").is_success());
+        actions.discardDraft("wall_fork");
+        CHECK(mdl::facesWithMaterial(map, "brick").size() == 12);
+      }
+
+      SECTION("and their faces have no texture")
+      {
+        const auto deleteFile = [](const auto& path) -> Result<void> {
+          std::filesystem::remove(path);
+          return kdl::void_success;
+        };
+        REQUIRE(actions.remove("wall", deleteFile).is_success());
+        CHECK(!env.fileExists("textures/wall.tga"));
+        CHECK(mdl::facesWithMaterial(map, mdl::BrushFace::NoMaterialName).size() == 12);
+        CHECK(editor.materialName().empty());
+        CHECK(editor.openMaterials().empty());
+        CHECK(map.currentMaterialName() == mdl::BrushFace::NoMaterialName);
+      }
+
+      SECTION("only if the user really wants that")
+      {
+        const auto answer = [&](const bool accept) {
+          auto text = QString{};
+          QTimer::singleShot(0, &editor, [&]() {
+            if (auto* box = editor.findChild<QMessageBox*>("TextureFileActions_Delete"))
+            {
+              text = box->text();
+              for (auto* boxButton : box->buttons())
+              {
+                if (
+                  (box->buttonRole(boxButton) == QMessageBox::DestructiveRole) == accept)
+                {
+                  boxButton->click();
+                  break;
+                }
+              }
+            }
+          });
+          actions.remove("wall");
+          return text;
+        };
+
+        CHECK(answer(false).contains("used on 12 faces"));
+        CHECK(env.fileExists("textures/wall.tga"));
+        CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
+      }
+
+      SECTION("in a menu")
+      {
+        auto menu = QMenu{};
+        actions.addToMenu(menu, "wall");
+        actions.addToMenu(menu, "missing");
+        const auto menuActions = menu.actions();
+        REQUIRE(menuActions.size() == 6);
+        CHECK(menuActions[0]->isEnabled());
+        CHECK(menuActions[1]->isEnabled());
+        CHECK(menuActions[2]->isEnabled());
+        CHECK(!menuActions[3]->isEnabled());
+        CHECK(!menuActions[4]->isEnabled());
+        CHECK(!menuActions[5]->isEnabled());
+
+        editor.fork();
+        menu.clear();
+        actions.addToMenu(menu, "wall_fork");
+        REQUIRE(menu.actions().size() == 2);
+        menu.actions()[1]->trigger();
+        CHECK(session.drafts().empty());
+      }
     }
 
     SECTION("creates a new texture")
@@ -1254,7 +1438,6 @@ TEST_CASE("TextureEditor")
         mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "floor"));
 
       auto* form = editor.findChild<NewTextureForm*>();
-      auto* nameEdit = editor.findChild<QLineEdit*>("NewTextureForm_Name");
       auto* sizeBox = editor.findChild<QComboBox*>("NewTextureForm_Size");
       auto* button = editor.findChild<QPushButton*>("NewTextureForm_Accept");
       editor.show();
@@ -1263,9 +1446,8 @@ TEST_CASE("TextureEditor")
       editor.findChild<QPushButton*>("TextureEditor_New")->click();
       CHECK(form->isVisible());
       CHECK(sizeBox->isVisible());
-      CHECK(nameEdit->text() == "new");
       CHECK(form->textureSize() == TextureSize{64, 64});
-      CHECK(form->faces() == TextureFaces::None);
+      CHECK(!form->useOnSelectedFaces());
 
       SECTION("on the selected faces, whatever they show")
       {
@@ -1274,68 +1456,74 @@ TEST_CASE("TextureEditor")
         map.setCurrentMaterialName("wall");
         CHECK(editor.materialName() == "wall");
         CHECK(form->isVisible());
-        CHECK(form->faces() == TextureFaces::Selected);
+        CHECK(form->useOnSelectedFaces());
 
-        nameEdit->setText("base/panel");
         sizeBox->setEditText("16 x 8");
         button->click();
 
-        CHECK(env.fileExists("textures/base/panel.tga"));
-        CHECK(editor.materialName() == "base/panel");
-        CHECK(session.document("base/panel")->bounds() == paint::PaintRect{0, 0, 16, 8});
-        CHECK(mdl::facesWithMaterial(map, "base/panel").size() == 12);
+        CHECK(!env.fileExists("textures/new.tga"));
+        CHECK(editor.materialName() == "new");
+        CHECK(session.document("new")->bounds() == paint::PaintRect{0, 0, 16, 8});
+        CHECK(mdl::facesWithMaterial(map, "new").size() == 12);
         CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
 
-        editor.startNew();
-        CHECK(nameEdit->text() == "new");
-        CHECK(form->name() == "base/new");
+        SECTION("which get their textures back if it's closed")
+        {
+          mdl::deselectAll(map);
+          closeTab();
+          CHECK(session.drafts().empty());
+          CHECK(mdl::facesWithMaterial(map, "new").empty());
+          CHECK(mdl::facesWithMaterial(map, "wall").size() == 6);
+          CHECK(mdl::facesWithMaterial(map, "floor").size() == 6);
+          CHECK(map.selection().nodes.empty());
+        }
+
+        SECTION("and saves it under another name")
+        {
+          REQUIRE(editor.fileActions().saveDraft("new", "base/panel").is_success());
+          CHECK(env.fileExists("textures/base/panel.tga"));
+          CHECK(!session.isDraft("base/panel"));
+          CHECK(editor.materialName() == "base/panel");
+          CHECK(map.currentMaterialName() == "base/panel");
+          CHECK(mdl::facesWithMaterial(map, "base/panel").size() == 12);
+
+          closeTab();
+          CHECK(mdl::facesWithMaterial(map, "base/panel").size() == 12);
+        }
       }
 
       SECTION("in the folder that the user chose")
       {
-        auto* folderBox = editor.findChild<QComboBox*>("NewTextureForm_Folder");
-        auto* messageLabel = editor.findChild<QLabel*>("NewTextureForm_Message");
-        CHECK(folderBox->count() == 2);
-        CHECK(form->folder().empty());
-
-        nameEdit->setText("panel");
-        editor.setNewTextureFolder(env.dir() / "textures/metal");
-        CHECK(folderBox->count() == 3);
-        CHECK(folderBox->currentText() == "metal");
-        CHECK(nameEdit->text() == "panel");
         button->click();
-        CHECK(env.fileExists("textures/metal/panel.tga"));
-        CHECK(editor.materialName() == "metal/panel");
+        const auto acceptDialog = [&](const std::filesystem::path& folder) {
+          auto accepted = false;
+          QTimer::singleShot(0, &editor, [&]() {
+            if (auto* dialog = editor.findChild<TextureNameDialog*>())
+            {
+              dialog->setFolder(folder);
+              accepted = true;
+              dialog->findChild<QPushButton*>("TextureNameDialog_Accept")->click();
+            }
+          });
+          const auto materialName = editor.materialName();
+          return editor.fileActions().saveDraft(materialName) && accepted;
+        };
+
+        CHECK(acceptDialog(env.dir() / "textures/metal"));
+        CHECK(env.fileExists("textures/metal/new.tga"));
+        CHECK(editor.materialName() == "metal/new");
 
         // Everything new goes there, whatever is shown
         map.setCurrentMaterialName("wall");
-        editor.startNew();
-        CHECK(form->name() == "metal/new");
-        editor.startFork();
-        CHECK(form->name() == "metal/wall");
-        button->click();
-        CHECK(env.fileExists("textures/metal/wall.tga"));
-        CHECK(editor.materialName() == "metal/wall");
-        editor.startFork();
-        CHECK(form->name() == "metal/wall_2");
+        editor.fork();
+        CHECK(editor.materialName() == "metal/wall_fork");
 
-        // A folder that cannot be used changes nothing
-        editor.setNewTextureFolder(env.dir());
-        CHECK(messageLabel->text().contains("inside of"));
-        CHECK(form->folder() == "metal");
-        CHECK(button->isEnabled());
-
-        // The textures folder itself can be chosen, too
-        editor.setNewTextureFolder(env.dir() / "textures");
-        CHECK(folderBox->count() == 3);
-        CHECK(form->name() == "wall_2");
-        CHECK(!messageLabel->isVisible());
-
-        // Back to the folder of the current texture
-        folderBox->setCurrentIndex(0);
-        emit folderBox->activated(0);
-        CHECK(folderBox->count() == 2);
-        CHECK(form->folder() == "metal");
+        // Back to the folder of the original
+        CHECK(acceptDialog(env.dir() / "textures"));
+        CHECK(editor.materialName() == "wall_fork");
+        map.setCurrentMaterialName("metal/new");
+        editor.fork();
+        CHECK(editor.materialName() == "metal/new_fork");
       }
 
       SECTION("checks the size")
@@ -1347,15 +1535,8 @@ TEST_CASE("TextureEditor")
 
         button->click();
         editor.startNew();
-        CHECK(nameEdit->text() == "new_2");
-      }
-
-      SECTION("forking instead hides the size")
-      {
-        map.setCurrentMaterialName("wall");
-        editor.startFork();
-        CHECK(!sizeBox->isVisible());
-        CHECK(nameEdit->text() == "wall_2");
+        button->click();
+        CHECK(editor.materialName() == "new_2");
       }
     }
 
@@ -1394,100 +1575,65 @@ TEST_CASE("TextureEditor")
           mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
         mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
 
-        auto* form = editor.findChild<NewTextureForm*>();
-        auto* nameEdit = editor.findChild<QLineEdit*>("NewTextureForm_Name");
-        auto* facesBox = editor.findChild<QComboBox*>("NewTextureForm_Faces");
-        auto* button = editor.findChild<QPushButton*>("NewTextureForm_Accept");
-        auto* messageLabel = editor.findChild<QLabel*>("NewTextureForm_Message");
-        REQUIRE(form != nullptr);
-        CHECK(!form->isVisible());
+        auto* button = editor.findChild<QToolButton*>("TextureEditor_Fork");
 
-        editor.findChild<QToolButton*>("TextureEditor_Fork")->click();
-        CHECK(form->isVisible());
-        CHECK(nameEdit->text() == "wall_2");
-        CHECK(messageLabel->text().contains("unsaved strokes"));
-        CHECK(form->faces() == TextureFaces::None);
-
-        SECTION("shows why a name cannot be used")
-        {
-          nameEdit->setText("floor");
-          CHECK(!button->isEnabled());
-          CHECK(messageLabel->text().contains("already"));
-
-          QTest::keyClick(nameEdit, Qt::Key_Return);
-          CHECK(editor.materialName() == "wall");
-
-          nameEdit->setText("ceiling");
-          CHECK(button->isEnabled());
-        }
-
-        SECTION("Escape closes the form")
-        {
-          QTest::keyClick(nameEdit, Qt::Key_Escape);
-          CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
-          CHECK(name->text() == QString{"\u2022 wall"});
-        }
-
-        SECTION("typing doesn't change the tool")
-        {
-          QTest::keyClicks(nameEdit, "eg");
-          CHECK(editor.tool() == PaintTool::Pencil);
-        }
-
-        SECTION("doesn't change any faces unless asked")
+        SECTION("doesn't change any faces without a selection")
         {
           button->click();
           CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
-          CHECK(name->text() == "wall_2");
-        }
-
-        SECTION("the suggested faces follow the selection until the user chooses")
-        {
-          mdl::selectNodes(map, {wallNode});
-          CHECK(form->faces() == TextureFaces::Selected);
-          mdl::deselectAll(map);
-          CHECK(form->faces() == TextureFaces::None);
-
-          facesBox->setFocus();
-          QTest::keyClick(facesBox, Qt::Key_Down);
-          CHECK(form->faces() == TextureFaces::All);
-          mdl::selectNodes(map, {wallNode});
-          CHECK(form->faces() == TextureFaces::All);
+          CHECK(editor.materialName() == "wall_fork");
+          CHECK(name->text().contains("not saved yet"));
         }
 
         SECTION("changes the selected faces")
         {
           mdl::selectNodes(map, {wallNode});
-          REQUIRE(form->faces() == TextureFaces::Selected);
-
-          QTest::keyClick(nameEdit, Qt::Key_Return);
+          button->click();
           CHECK(mdl::facesWithMaterial(map, "wall").size() == 6);
-          CHECK(mdl::facesWithMaterial(map, "wall_2").size() == 6);
+          CHECK(mdl::facesWithMaterial(map, "wall_fork").size() == 6);
           CHECK(map.selection().nodes == std::vector<mdl::Node*>{wallNode});
         }
 
         SECTION("changes all faces and shows the copy with the strokes")
         {
-          facesBox->setCurrentIndex(facesBox->count() - 1);
-          REQUIRE(form->faces() == TextureFaces::All);
-          button->click();
-
+          editor.fork(ForkTarget::AllFaces);
           CHECK(mdl::facesWithMaterial(map, "wall").empty());
-          CHECK(mdl::facesWithMaterial(map, "wall_2").size() == 12);
-          CHECK(env.fileExists("textures/wall_2.tga"));
+          CHECK(mdl::facesWithMaterial(map, "wall_fork").size() == 12);
+          CHECK(!env.fileExists("textures/wall_fork.tga"));
 
-          CHECK(editor.materialName() == "wall_2");
-          CHECK(name->text() == "wall_2");
+          CHECK(editor.materialName() == "wall_fork");
           CHECK(editor.canUndo());
-          CHECK(pixel(*session.document("wall_2"), 1, 1) == Red);
-          CHECK(QTest::qWaitFor([&]() { return !form->isVisible(); }));
+          CHECK(pixel(*session.document("wall_fork"), 1, 1) == Red);
 
-          map.setCurrentMaterialName("wall");
-          CHECK(name->text() == "wall");
-          CHECK(pixel(*session.document("wall"), 1, 1) == Blue);
+          SECTION("and the original without them")
+          {
+            map.setCurrentMaterialName("wall");
+            CHECK(name->text() == "wall");
+            CHECK(pixel(*session.document("wall"), 1, 1) == Blue);
+          }
 
-          map.undoCommand();
-          CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
+          SECTION("and undoes the change of the faces")
+          {
+            map.undoCommand();
+            CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
+          }
+
+          SECTION("and nothing changes in the map if the name is kept")
+          {
+            REQUIRE(
+              editor.fileActions().saveDraft("wall_fork", "wall_fork").is_success());
+            CHECK(env.fileExists("textures/wall_fork.tga"));
+            CHECK(name->text() == "wall_fork");
+            CHECK(mdl::facesWithMaterial(map, "wall_fork").size() == 12);
+          }
+
+          SECTION("and the original again if it's closed")
+          {
+            closeTab();
+            CHECK(mdl::facesWithMaterial(map, "wall").size() == 12);
+            CHECK(editor.materialName() == "wall");
+            CHECK(!env.fileExists("textures/wall_fork.tga"));
+          }
         }
       }
 
@@ -2096,12 +2242,95 @@ TEST_CASE("TextureEditor")
       editor->canvas().setFocus();
       CHECK(window.canPasteTexture());
       window.pasteAtCursorPosition();
-      CHECK(editor->findChild<QLineEdit*>("NewTextureForm_Name")->text() == "image");
+      CHECK(!editor->findChild<ImportPreview*>()->isHidden());
 
       editor->canvas().setFocus();
       QGuiApplication::clipboard()->setText("{ }");
       CHECK(!window.canPasteTexture());
       QGuiApplication::clipboard()->clear();
+    }
+
+    SECTION("new textures are saved before the map")
+    {
+      mdl::addNode(map, mdl::parentForNodes(map), mdl::createBrushNode(map, "wall"));
+      REQUIRE(map.saveAs(env.dir() / "test.map").is_success());
+
+      // The pane only reads textures while it's visible, which works without its window
+      auto* parent = editor->parentWidget();
+      editor->setParent(nullptr);
+      editor->setAttribute(Qt::WA_DontShowOnScreen);
+      editor->show();
+      editor->openMaterial("wall");
+      editor->fork(ForkTarget::AllFaces);
+      editor->setParent(parent);
+      editor->setHidden(false);
+      editor->canvas().setFocus();
+      REQUIRE(editor->materialName() == "wall_fork");
+
+      auto dialogs = 0;
+      const auto acceptName = [&]() {
+        if (auto* dialog = editor->findChild<TextureNameDialog*>())
+        {
+          ++dialogs;
+          CHECK(dialog->materialName() == "wall_fork");
+          dialog->findChild<QPushButton*>("TextureNameDialog_Accept")->click();
+        }
+      };
+      const auto click = [&](const QMessageBox::ButtonRole role) {
+        if (auto* box = window.findChild<QMessageBox*>("MapWindow_UnsavedTextures"))
+        {
+          ++dialogs;
+          for (auto* button : box->buttons())
+          {
+            if (box->buttonRole(button) == role)
+            {
+              button->click();
+              break;
+            }
+          }
+        }
+      };
+
+      SECTION("if the user cancels, neither is saved")
+      {
+        QTimer::singleShot(0, &window, [&]() { click(QMessageBox::RejectRole); });
+        CHECK(!window.saveDocument());
+        CHECK(dialogs == 1);
+        CHECK(map.modified());
+      }
+
+      SECTION("if the user wants to save them")
+      {
+        QTimer::singleShot(0, &window, [&]() {
+          QTimer::singleShot(0, &window, acceptName);
+          click(QMessageBox::AcceptRole);
+        });
+        CHECK(window.saveDocument());
+        CHECK(dialogs == 2);
+        CHECK(env.fileExists("textures/wall_fork.tga"));
+        CHECK(!map.modified());
+      }
+
+      SECTION("if the user saves only the map")
+      {
+        QTimer::singleShot(0, &window, [&]() { click(QMessageBox::ActionRole); });
+        CHECK(window.saveDocument());
+        CHECK(dialogs == 1);
+        CHECK(!env.fileExists("textures/wall_fork.tga"));
+        CHECK(!map.modified());
+      }
+
+      SECTION("or on their own, and then the map doesn't ask")
+      {
+        QTimer::singleShot(0, &window, acceptName);
+        window.save();
+        CHECK(dialogs == 1);
+        CHECK(env.fileExists("textures/wall_fork.tga"));
+        CHECK(map.modified());
+
+        CHECK(window.saveDocument());
+        CHECK(dialogs == 1);
+      }
     }
 
     SECTION("hiding the pane gives undo back to the map")

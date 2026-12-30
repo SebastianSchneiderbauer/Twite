@@ -58,9 +58,6 @@ constexpr auto StemLength = 20.0;
 // Handles in the middle of a shorter side would be in the way
 constexpr auto MinSideWithHandle = 30.0;
 
-// The copies that a face shows, compared to the image that can be edited
-constexpr auto FaceCopiesOpacity = 0.5;
-
 constexpr auto SnapAngle = 15.0;
 constexpr auto RightAngleTolerance = 2.0;
 
@@ -131,7 +128,6 @@ void PaintCanvas::setDocument(const paint::PaintDocument* document)
   // It belongs to the old document, so it must not fade out over the new one
   m_faceOutline = {};
   m_faceOutlineFade = {};
-  m_faceCopies = {};
   if (m_document)
   {
     documentDidChange(m_document->bounds());
@@ -245,12 +241,10 @@ void PaintCanvas::setMirrorLines(const bool mirrorX, const bool mirrorY)
   setFade(m_mirrorY, mirrorY);
 }
 
-void PaintCanvas::setFaceOutline(const QPolygonF& outline, const bool showCopies)
+void PaintCanvas::setFaceOutline(const QPolygonF& outline)
 {
   const auto visible = !outline.isEmpty();
-  if (
-    visible == m_faceOutlineFade.visible && showCopies == m_faceCopies.visible
-    && (!visible || outline == m_faceOutline))
+  if (visible == m_faceOutlineFade.visible && (!visible || outline == m_faceOutline))
   {
     return;
   }
@@ -260,8 +254,6 @@ void PaintCanvas::setFaceOutline(const QPolygonF& outline, const bool showCopies
     m_faceOutline = outline;
   }
   setFade(m_faceOutlineFade, visible);
-  setFade(m_faceCopies, visible && showCopies);
-  setTargetView(m_fitted ? fittedView() : m_targetView, true);
   update();
 }
 
@@ -462,11 +454,9 @@ void PaintCanvas::paintEvent(QPaintEvent* event)
     QRect{pixelAt(event->rect().topLeft()), pixelAt(event->rect().bottomRight())};
   const auto source = pixels.intersected(m_image.rect());
 
-  const auto copiesOpacity =
-    std::max(m_tiles.opacity, FaceCopiesOpacity * m_faceCopies.opacity);
-  if (copiesOpacity > 0.0)
+  if (m_tiles.opacity > 0.0)
   {
-    paintTiles(painter, pixels, copiesOpacity);
+    paintTiles(painter, pixels, m_tiles.opacity);
   }
   if (!source.isEmpty())
   {
@@ -941,14 +931,6 @@ QRectF PaintCanvas::widgetRect(const QRectF& imageRect) const
   return {origin() + imageRect.topLeft() * zoom, imageRect.size() * zoom};
 }
 
-/** The image, or everything that a face shows if that's more. */
-QRectF PaintCanvas::contentRect() const
-{
-  const auto imageRect = QRectF{m_image.rect()};
-  return m_faceCopies.visible ? imageRect.united(m_faceOutline.boundingRect())
-                              : imageRect;
-}
-
 PaintCanvas::View PaintCanvas::fittedView() const
 {
   if (m_image.isNull())
@@ -958,7 +940,7 @@ PaintCanvas::View PaintCanvas::fittedView() const
 
   // Tiles need half a copy on each side to show how they fit together
   const auto count = m_tiles.visible ? 2 : 1;
-  const auto content = contentRect();
+  const auto content = QRectF{m_image.rect()};
   const auto zoom = std::min(
     double(width() - 2 * FitMargin) / (content.width() * count),
     double(height() - 2 * FitMargin) / (content.height() * count));
@@ -977,7 +959,7 @@ QPointF PaintCanvas::clampCenter(const QPointF& center) const
     return center;
   }
 
-  const auto content = contentRect();
+  const auto content = QRectF{m_image.rect()};
   return {
     std::clamp(center.x(), content.left(), content.right()),
     std::clamp(center.y(), content.top(), content.bottom())};
@@ -1128,13 +1110,7 @@ void PaintCanvas::animate()
     m_view.center.ry(), m_velocity.center.ry(), m_targetView.center.y(), seconds);
 
   auto fading = false;
-  for (auto* fade :
-       {&m_tiles,
-        &m_mirrorX,
-        &m_mirrorY,
-        &m_selection,
-        &m_faceOutlineFade,
-        &m_faceCopies})
+  for (auto* fade : {&m_tiles, &m_mirrorX, &m_mirrorY, &m_selection, &m_faceOutlineFade})
   {
     const auto target = fade->visible ? 1.0 : 0.0;
     moveOnSpring(fade->opacity, fade->velocity, target, seconds);

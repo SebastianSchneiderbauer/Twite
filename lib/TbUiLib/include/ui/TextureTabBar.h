@@ -42,6 +42,9 @@ struct TextureTab
   /** Whether the tab goes away again unless the user does something with it. */
   bool temporary = false;
 
+  /** Whether the texture was never saved, and is gone once the tab is closed. */
+  bool draft = false;
+
   bool operator==(const TextureTab& other) const = default;
 };
 

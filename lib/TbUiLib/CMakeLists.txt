@@ -163,6 +163,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SearchHelpPopup.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SearchPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/KeyboardShortcutUtils.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/RevealFile.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SignalDelayer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SliderWithLabel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartChoiceEditor.cpp
@@ -183,6 +184,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TabBook.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextOutputAdapter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureFileActions.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureNameDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureTabBar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ThreePaneMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TitleBar.cpp
@@ -370,6 +373,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SearchHelpPopup.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SearchPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/KeyboardShortcutUtils.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RevealFile.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SignalDelayer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SliderWithLabel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartChoiceEditor.h
@@ -391,6 +395,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TabBook.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextOutputAdapter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureEditor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureFileActions.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureNameDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TextureTabBar.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ThreePaneMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/TitleBar.h

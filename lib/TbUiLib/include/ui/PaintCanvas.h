@@ -119,11 +119,9 @@ private:
   Fade m_mirrorX;
   Fade m_mirrorY;
 
-  // The part of the document that a face shows, which remains while it fades out. The
-  // copies around the image are shown too if the face shows more than the image.
+  // The part of the document that a face shows, which remains while it fades out
   QPolygonF m_faceOutline;
   Fade m_faceOutlineFade;
-  Fade m_faceCopies;
 
   // The shape remains while the selection fades out
   paint::SelectionShape m_selectionShape;
@@ -215,10 +213,9 @@ public:
 
   /**
    * Shows which part of the document is visible on a face, or nothing if the outline is
-   * empty. If the outline goes beyond the document, the document can be repeated behind
-   * it.
+   * empty.
    */
-  void setFaceOutline(const QPolygonF& outline, bool showCopies);
+  void setFaceOutline(const QPolygonF& outline);
 
   /** The outline that is shown, or an empty one. */
   QPolygonF faceOutline() const;
@@ -290,7 +287,6 @@ protected:
 private:
   QPointF origin() const;
   QRectF widgetRect(const QRectF& imageRect) const;
-  QRectF contentRect() const;
   View fittedView() const;
   QPointF clampCenter(const QPointF& center) const;
 

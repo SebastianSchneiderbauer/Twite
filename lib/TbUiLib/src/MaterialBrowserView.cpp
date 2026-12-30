@@ -45,6 +45,8 @@
 #include "prefs/Preferences.h"
 #include "render/Transformation.h"
 #include "ui/MapDocument.h"
+#include "ui/MapWindow.h"
+#include "ui/TextureFileActions.h"
 
 #include "kd/contracts.h"
 #include "kd/ranges/contains.h"
@@ -492,6 +494,13 @@ void MaterialBrowserView::doContextMenu(
       auto* clipboard = QApplication::clipboard();
       clipboard->setText(QString::fromStdString(material->name()));
     });
+
+    // The view is also used in dialogs, where the files should stay as they are
+    if (auto* mapWindow = dynamic_cast<MapWindow*>(window()))
+    {
+      menu.addSeparator();
+      mapWindow->textureFileActions().addToMenu(menu, cellData(*cell).name());
+    }
 
     menu.exec(event->globalPos());
   }

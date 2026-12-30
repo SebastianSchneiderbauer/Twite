@@ -24,13 +24,13 @@
 #include <QDataStream>
 #include <QDragEnterEvent>
 #include <QDropEvent>
-#include <QFileDialog>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIODevice>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
@@ -44,17 +44,12 @@
 
 #include "base/Logger.h"
 #include "base/PreferenceManager.h"
-#include "fs/DiskIO.h"
-#include "fs/PathInfo.h"
 #include "gl/Material.h"
 #include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
-#include "mdl/GameConfig.h"
-#include "mdl/GameInfo.h"
 #include "mdl/Map.h"
-#include "mdl/Map_Assets.h"
 #include "mdl/Map_FaceTexture.h"
 #include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/MaterialManager.h"
@@ -78,9 +73,9 @@
 #include "ui/PaintSession.h"
 #include "ui/PaintToggleButton.h"
 #include "ui/PaintToolOptions.h"
-#include "ui/QPathUtils.h"
 #include "ui/ReadImage.h"
 #include "ui/SlidePanel.h"
+#include "ui/TextureFileActions.h"
 #include "ui/TextureTabBar.h"
 #include "ui/ViewConstants.h"
 
@@ -109,18 +104,6 @@ constexpr auto PaletteHeight = 4 * PaletteCellSize;
 // Selecting the whole map shouldn't open hundreds of tabs
 constexpr auto MaxSelectedMaterials = size_t(12);
 
-// Stands for the textures folder itself, because no value means that none was chosen
-constexpr auto RootName = ".";
-
-/** The folder for new textures, relative to the textures folder. */
-Preference<std::filesystem::path> newTextureFolderPreference(const mdl::Map& map)
-{
-  return {
-    std::filesystem::path{"Games"} / map.gameInfo().gameConfig.name
-      / "New Texture Folder",
-    {}};
-}
-
 RgbaB toRgba(const QColor& color)
 {
   return RgbaB{
@@ -142,21 +125,6 @@ QColor toQColor(const RgbaB& color)
 QColor opaque(const QColor& color)
 {
   return QColor{color.rgb()};
-}
-
-/** Makes sure that the material is listed in the material browser. */
-void enableMaterialCollection(mdl::Map& map, const std::string& materialName)
-{
-  if (const auto* material = map.assetManager().materialManager().material(materialName))
-  {
-    const auto collection = std::filesystem::path{material->collectionName()};
-    if (auto collections = mdl::enabledMaterialCollections(map);
-        !kdl::ranges::contains(collections, collection))
-    {
-      collections.push_back(collection);
-      mdl::setEnabledMaterialCollections(map, collections);
-    }
-  }
 }
 
 /** The topmost visible layer, so that strokes can be seen. */
@@ -241,10 +209,18 @@ TextureEditor::TextureEditor(
   : QWidget{parent}
   , m_document{document}
   , m_paintSession{paintSession}
+  , m_fileActions{std::make_unique<TextureFileActions>(document, paintSession, this)}
 {
   createGui();
   connectObservers();
   showCurrentTab();
+}
+
+TextureEditor::~TextureEditor() = default;
+
+TextureFileActions& TextureEditor::fileActions()
+{
+  return *m_fileActions;
 }
 
 const std::string& TextureEditor::materialName() const
@@ -491,25 +467,31 @@ bool TextureEditor::canFork() const
   return !m_materialName.empty();
 }
 
-void TextureEditor::startFork()
+void TextureEditor::fork()
+{
+  fork(ForkTarget::Automatic);
+}
+
+void TextureEditor::fork(const ForkTarget target)
 {
   if (canFork())
   {
-    // The form can take the focus only when it's open
-    m_newTexturePanel->setOpen(true);
-    updateFormFolders(m_materialName);
-    m_newTextureForm->start(
-      NewTextureForm::Mode::Copy,
-      suggestNewName(m_materialName.substr(m_materialName.rfind('/') + 1)));
-    updateForm();
+    m_canvas->finishStroke();
+    setPlaying(false);
+    m_fileActions->fork(m_materialName, target)
+      | kdl::transform([&](const auto& draftName) {
+          openMaterial(draftName);
+          m_canvas->setFocus();
+        })
+      | kdl::transform_error(
+        [&](const auto& e) { emit forkFailed(QString::fromStdString(e.msg)); });
   }
 }
 
 void TextureEditor::startNew()
 {
   m_newTexturePanel->setOpen(true);
-  updateFormFolders(m_lastMaterialName);
-  m_newTextureForm->start(NewTextureForm::Mode::Blank, suggestNewName("new"));
+  m_newTextureForm->startBlank();
   updateForm();
 }
 
@@ -528,12 +510,9 @@ void TextureEditor::startImport(NamedImage image)
     }
   }
   m_newTexturePanel->setOpen(true);
-  updateFormFolders(m_lastMaterialName);
+  m_importName = image.name;
   m_newTextureForm->startImport(
-    suggestNewName(image.name),
-    {image.image.width(), image.image.height()},
-    std::move(palette),
-    m_lastMaterialName);
+    {image.image.width(), image.image.height()}, std::move(palette), m_lastMaterialName);
   m_importPreview->setImage(std::move(image.image), *m_newTextureForm->importOptions());
   updateForm();
 }
@@ -544,31 +523,6 @@ void TextureEditor::startImport(const std::filesystem::path& path)
     | kdl::transform([&](NamedImage image) { startImport(std::move(image)); })
     | kdl::transform_error(
       [&](const auto& e) { emit importFailed(QString::fromStdString(e.msg)); });
-}
-
-void TextureEditor::setNewTextureFolder(const std::filesystem::path& folderPath)
-{
-  const auto save = [&](const std::filesystem::path& folder) {
-    auto& prefs = PreferenceManager::instance();
-    prefs.set(newTextureFolderPreference(m_document.map()), folder);
-    prefs.saveChanges();
-    updateFormFolders(
-      m_newTextureForm->mode() == NewTextureForm::Mode::Copy ? m_materialName
-                                                             : m_lastMaterialName);
-  };
-
-  if (folderPath.empty())
-  {
-    save({});
-    return;
-  }
-
-  m_document.map().assetManager().newTextureFolder(folderPath)
-    | kdl::transform(
-      [&](const auto& folder) { save(folder.empty() ? std::string{RootName} : folder); })
-    | kdl::transform_error(
-      // The previous folder is still used, so the form can be accepted
-      [&](const auto& e) { m_newTextureForm->setHint(QString::fromStdString(e.msg)); });
 }
 
 bool TextureEditor::canPaste() const
@@ -805,10 +759,15 @@ void TextureEditor::createGui()
   m_forkButton = new QToolButton{};
   m_forkButton->setObjectName("TextureEditor_Fork");
   m_forkButton->setText(tr("Fork"));
-  m_forkButton->setToolTip(
-    tr("Copy this texture, or only its part on the selected face, under a new name"));
+  m_forkButton->setToolTip(tr(
+    "Copy this texture, or only its part on the selected face. The copy isn't saved "
+    "until you choose a name for it."));
   m_forkButton->setAutoRaise(true);
   m_forkButton->setFocusPolicy(Qt::NoFocus);
+  m_forkMenu = new QMenu{this};
+  m_forkButton->setMenu(m_forkMenu);
+  m_forkButton->setPopupMode(QToolButton::MenuButtonPopup);
+  connect(m_forkMenu, &QMenu::aboutToShow, this, &TextureEditor::updateForkMenu);
 
   m_layersButton = new QToolButton{};
   m_layersButton->setObjectName("TextureEditor_Layers");
@@ -1039,28 +998,12 @@ void TextureEditor::createGui()
     m_canvas->setFocus();
   });
 
-  connect(m_forkButton, &QToolButton::clicked, this, [&]() {
-    if (
-      m_newTexturePanel->isOpen()
-      && m_newTextureForm->mode() == NewTextureForm::Mode::Copy)
-    {
-      closeForm();
-    }
-    else
-    {
-      startFork();
-    }
-  });
+  connect(m_forkButton, &QToolButton::clicked, this, [&]() { fork(); });
   connect(
     m_newTextureForm,
     &NewTextureForm::textureChanged,
     this,
     &TextureEditor::updateFormMessage);
-  connect(
-    m_newTextureForm,
-    &NewTextureForm::textureChanged,
-    this,
-    &TextureEditor::updateFaceOutline);
   connect(m_newTextureForm, &NewTextureForm::importOptionsChanged, this, [&]() {
     if (const auto options = m_newTextureForm->importOptions(); options && isImporting())
     {
@@ -1071,14 +1014,6 @@ void TextureEditor::createGui()
   connect(
     m_newTextureForm, &NewTextureForm::accepted, this, &TextureEditor::createTexture);
   connect(m_newTextureForm, &NewTextureForm::cancelled, this, &TextureEditor::closeForm);
-  connect(
-    m_newTextureForm,
-    &NewTextureForm::chooseFolderRequested,
-    this,
-    &TextureEditor::chooseNewTextureFolder);
-  connect(m_newTextureForm, &NewTextureForm::currentFolderRequested, this, [&]() {
-    setNewTextureFolder({});
-  });
 
   connect(m_tilesButton, &QToolButton::toggled, this, [&](const bool checked) {
     m_canvas->finishStroke();
@@ -1242,6 +1177,32 @@ void TextureEditor::connectObservers()
         }
       });
 
+  m_notifierConnection += m_paintSession.materialWasRenamedNotifier.connect(
+    [&](const auto& oldName, const auto& newName) {
+      for (auto* name : {&m_materialName, &m_lastMaterialName})
+      {
+        if (kdl::ci::str_is_equal(*name, oldName))
+        {
+          *name = newName;
+        }
+      }
+      if (const auto index = findTab(oldName))
+      {
+        m_tabs[*index].materialName = newName;
+      }
+    });
+  m_notifierConnection +=
+    m_paintSession.materialWillBeRemovedNotifier.connect([&](const auto& name) {
+      if (const auto index = findTab(name))
+      {
+        if (index == m_currentTab)
+        {
+          m_canvas->finishStroke();
+        }
+        removeTabs([&](const auto i) { return i == *index; });
+      }
+    });
+
   m_notifierConnection += m_paintSession.paintDocumentDidChangeNotifier.connect(
     [&](const auto& changedDocument, const auto& rect) {
       updateTabs();
@@ -1404,7 +1365,8 @@ bool TextureEditor::isTemporary(const Tab& tab) const
   return !tab.keep
          && !(
            document
-           && (document->isModified() || document->canUndo() || document->canRedo()));
+           && (m_paintSession.isModified(tab.materialName) || document->canUndo()
+               || document->canRedo()));
 }
 
 /** If the current tab is removed, the one that takes its place is shown. */
@@ -1473,6 +1435,12 @@ void TextureEditor::closeTab(const size_t index)
   {
     m_canvas->finishStroke();
   }
+  if (m_paintSession.isDraft(name))
+  {
+    // Also closes the tab
+    m_fileActions->discardDraft(name);
+    return;
+  }
   if (m_paintSession.isModified(name))
   {
     m_document.logger().info()
@@ -1505,7 +1473,8 @@ void TextureEditor::updateTabs()
     tabs.push_back(
       {tab.materialName,
        m_paintSession.isModified(tab.materialName),
-       !tab.materialName.empty() && isTemporary(tab)});
+       !tab.materialName.empty() && isTemporary(tab),
+       m_paintSession.isDraft(tab.materialName)});
   }
   m_tabBar->setTabs(std::move(tabs), m_currentTab);
 }
@@ -1609,10 +1578,6 @@ void TextureEditor::closeMaterial()
 {
   if (!m_materialName.empty())
   {
-    if (m_newTextureForm->mode() == NewTextureForm::Mode::Copy)
-    {
-      m_newTexturePanel->setOpen(false);
-    }
     setPlaying(false);
     if (paintDocument())
     {
@@ -1666,14 +1631,18 @@ void TextureEditor::updateName()
 {
   const auto name = QString::fromStdString(m_materialName);
   const auto isModified = m_paintSession.isModified(m_materialName);
+  const auto isDraft = m_paintSession.isDraft(m_materialName);
 
   // There isn't much space, so the mark comes first
   m_nameLabel->setToolTip(
     !m_saveError.isEmpty() ? tr("%1\n%2\nFork it to save a copy.").arg(name, m_saveError)
-    : isModified           ? tr("%1\nThis texture has unsaved changes.").arg(name)
-                           : name);
+    : isDraft
+      ? tr("%1\nThis new texture isn't saved yet. Closing its tab discards it.").arg(name)
+    : isModified ? tr("%1\nThis texture has unsaved changes.").arg(name)
+                 : name);
   m_nameLabel->setText(
     !m_saveError.isEmpty() ? tr("%1 (cannot be saved)").arg(name)
+    : isDraft              ? tr("\u2022 %1 (not saved yet)").arg(name)
     : isModified           ? tr("\u2022 %1").arg(name)
                            : name);
 }
@@ -1967,50 +1936,6 @@ bool TextureEditor::materialExists(const std::string& materialName) const
          != nullptr;
 }
 
-std::string TextureEditor::suggestNewName(const std::string& name) const
-{
-  const auto& folder = m_newTextureForm->folder();
-  const auto isTaken = [&](const auto& newName) {
-    return materialExists(folder.empty() ? newName : folder + "/" + newName);
-  };
-  return isTaken(name) ? suggestCopyName(name, isTaken) : name;
-}
-
-void TextureEditor::updateFormFolders(const std::string& materialName)
-{
-  // Textures that belong together are usually in the same folder
-  const auto separator = materialName.rfind('/');
-  auto currentFolder =
-    separator != std::string::npos ? materialName.substr(0, separator) : std::string{};
-
-  const auto chosenFolder =
-    pref(newTextureFolderPreference(m_document.map())).generic_string();
-  m_newTextureForm->setFolders(
-    std::move(currentFolder),
-    chosenFolder.empty()       ? std::nullopt
-    : chosenFolder == RootName ? std::optional{std::string{}}
-                               : std::optional{chosenFolder});
-}
-
-void TextureEditor::chooseNewTextureFolder()
-{
-  m_document.map().assetManager().newTextureRootPath()
-    | kdl::transform([&](const auto& rootPath) {
-        const auto folderPath = rootPath / m_newTextureForm->folder();
-        const auto startPath = fs::Disk::pathInfo(folderPath) == fs::PathInfo::Directory
-                                 ? folderPath
-                                 : rootPath;
-        const auto path = QFileDialog::getExistingDirectory(
-          this, tr("Folder for New Textures"), pathAsQString(startPath));
-        if (!path.isEmpty())
-        {
-          setNewTextureFolder(pathFromQString(path));
-        }
-      })
-    | kdl::transform_error(
-      [&](const auto& e) { m_newTextureForm->setError(QString::fromStdString(e.msg)); });
-}
-
 void TextureEditor::updateForm()
 {
   updateFormFaces();
@@ -2022,25 +1947,8 @@ void TextureEditor::updateFormFaces()
 {
   if (m_newTexturePanel->isOpen())
   {
-    auto& map = m_document.map();
-    if (m_newTextureForm->mode() == NewTextureForm::Mode::Copy)
-    {
-      const auto* document = paintDocument();
-      const auto face = faceToFork();
-      const auto faceSize =
-        face ? mdl::faceTextureArea(face->face()) | kdl::transform([](const auto& area) {
-                 return std::optional{TextureSize{area.width, area.height}};
-               }) | kdl::value_or(std::optional<TextureSize>{})
-             : std::nullopt;
-      m_newTextureForm->setCopySizes({document->width(), document->height()}, faceSize);
-      m_newTextureForm->setFaceCounts(
-        mdl::selectedFacesWithMaterial(map, m_materialName).size(),
-        mdl::facesWithMaterial(map, m_materialName).size());
-    }
-    else
-    {
-      m_newTextureForm->setFaceCounts(map.selection().allBrushFaces().size(), 0);
-    }
+    m_newTextureForm->setSelectedFaceCount(
+      m_document.map().selection().allBrushFaces().size());
   }
 }
 
@@ -2048,39 +1956,40 @@ void TextureEditor::updateFormMessage()
 {
   if (m_newTexturePanel->isOpen())
   {
-    const auto isCopy = m_newTextureForm->mode() == NewTextureForm::Mode::Copy;
-    m_document.map().assetManager().newTextureFilePath(m_newTextureForm->name())
-      | kdl::transform([&](const auto&) {
-          if (!isCopy && !m_newTextureForm->textureSize())
-          {
-            m_newTextureForm->setError(
-              tr("Enter a size like 64 x 128, up to 4096 x 4096."));
-          }
-          else
-          {
-            m_newTextureForm->setHint(
-              isCopy && m_paintSession.isModified(m_materialName)
-                ? (m_newTextureForm->copiesFace()
-                     ? tr("The copy contains your unsaved strokes.")
-                     : tr("Your unsaved strokes move to the copy."))
-              : m_newTextureForm->cropsImage()
-                ? tr("Drag the image to choose the part that is used.")
-                : QString{});
-          }
-        })
-      | kdl::transform_error([&](const auto& e) {
-          m_newTextureForm->setError(QString::fromStdString(e.msg));
-        });
+    if (!m_newTextureForm->textureSize())
+    {
+      m_newTextureForm->setError(tr("Enter a size like 64 x 128, up to 4096 x 4096."));
+    }
+    else
+    {
+      m_newTextureForm->setHint(
+        m_newTextureForm->cropsImage()
+          ? tr("Drag the image to choose the part that is used.")
+          : QString{});
+    }
   }
 }
 
-std::optional<mdl::BrushFaceHandle> TextureEditor::faceToFork() const
+void TextureEditor::updateForkMenu()
 {
-  const auto& faces = m_document.map().selection().brushFaces;
-  return faces.size() == 1
-             && kdl::ci::str_is_equal(faces.front().face().materialName(), m_materialName)
-           ? std::optional{faces.front()}
-           : std::nullopt;
+  auto& map = m_document.map();
+  const auto selectedFaces = mdl::selectedFacesWithMaterial(map, m_materialName).size();
+  const auto allFaces = mdl::facesWithMaterial(map, m_materialName).size();
+  const auto addAction = [&](const QString& text, const ForkTarget target) {
+    return m_forkMenu->addAction(text, this, [this, target]() { fork(target); });
+  };
+
+  m_forkMenu->clear();
+  addAction(tr("Only the Part on the Selected Face"), ForkTarget::SelectedFace)
+    ->setEnabled(m_fileActions->selectedFace(m_materialName).has_value());
+  m_forkMenu->addSeparator();
+  addAction(
+    tr("Whole Texture, for Selected Faces (%1)").arg(selectedFaces),
+    ForkTarget::SelectedFaces)
+    ->setEnabled(selectedFaces > 0);
+  addAction(tr("Whole Texture, for All Faces (%1)").arg(allFaces), ForkTarget::AllFaces)
+    ->setEnabled(allFaces > 0);
+  addAction(tr("Whole Texture, for No Faces"), ForkTarget::NoFaces);
 }
 
 void TextureEditor::updateFaceOutline()
@@ -2091,10 +2000,7 @@ void TextureEditor::updateFaceOutline()
     return;
   }
 
-  const auto isForkingFace = m_newTexturePanel->isOpen()
-                             && m_newTextureForm->mode() == NewTextureForm::Mode::Copy
-                             && m_newTextureForm->copiesFace();
-  auto face = faceToFork();
+  auto face = m_fileActions->selectedFace(m_materialName);
   if (!face)
   {
     const auto faces = mdl::facesWithMaterial(m_document.map(), m_materialName);
@@ -2105,15 +2011,13 @@ void TextureEditor::updateFaceOutline()
   }
 
   auto outline = QPolygonF{};
-  auto fits = true;
   if (face)
   {
     mdl::faceTextureArea(face->face()) | kdl::transform([&](const auto& area) {
       // The copy of the texture in which the face starts
       const auto x = paint::wrapPosition(area.x, document->width());
       const auto y = paint::wrapPosition(area.y, document->height());
-      fits = x + area.width <= document->width() && y + area.height <= document->height();
-      if (fits || isForkingFace)
+      if (x + area.width <= document->width() && y + area.height <= document->height())
       {
         for (const auto& vertex : mdl::faceTextureVertices(face->face()))
         {
@@ -2121,70 +2025,29 @@ void TextureEditor::updateFaceOutline()
         }
       }
     }) | kdl::transform_error([](const auto&) {
-      // The form doesn't offer such a face either
+      // Such a face has no part of the texture that could be outlined
     });
   }
-  m_canvas->setFaceOutline(outline, isForkingFace && !fits);
+  m_canvas->setFaceOutline(outline);
 }
 
 void TextureEditor::createTexture()
 {
   m_canvas->finishStroke();
 
-  auto& map = m_document.map();
-  const auto isCopy = m_newTextureForm->mode() == NewTextureForm::Mode::Copy;
   const auto isImport = isImporting();
-  const auto oldName = m_materialName;
-  const auto newName = m_newTextureForm->name();
-  const auto size = m_newTextureForm->textureSize();
-  const auto faces = m_newTextureForm->faces();
-
-  const auto face =
-    isCopy && m_newTextureForm->copiesFace() ? faceToFork() : std::nullopt;
-  auto faceArea = std::optional<mdl::FaceTextureArea>{};
-  const auto createCopyOfFace = [&]() {
-    return mdl::faceTextureArea(face->face()) | kdl::and_then([&](const auto& area) {
-             faceArea = area;
-             return m_paintSession.create(
-               newName,
-               paint::cropRepeated(
-                 *paintDocument(), {area.x, area.y, area.width, area.height}));
-           });
-  };
-
-  (face       ? createCopyOfFace()
-   : isCopy   ? m_paintSession.fork(oldName, newName)
-   : isImport ? m_paintSession.create(newName, m_importPreview->result())
-              : m_paintSession.create(newName, size->width, size->height))
-    | kdl::transform([&]() {
-        const auto facesToChange =
-          faces == TextureFaces::None  ? std::vector<mdl::BrushFaceHandle>{}
-          : faces == TextureFaces::All ? mdl::facesWithMaterial(map, oldName)
-          : isCopy                     ? mdl::selectedFacesWithMaterial(map, oldName)
-                                       : map.selection().allBrushFaces();
-
-        enableMaterialCollection(map, newName);
-
-        const auto description =
-          face     ? "Forked the part of texture " + oldName + " on a face to " + newName
-          : isCopy ? "Forked texture " + oldName + " to " + newName
-          : isImport ? "Imported texture " + newName
-                     : "Created texture " + newName;
-        if (
-          face ? mdl::setFaceTexture(map, *face, newName, *faceArea)
-               : mdl::replaceMaterial(map, facesToChange, newName))
-        {
-          m_document.logger().info() << description;
-        }
-        else
-        {
-          m_document.logger().error()
-            << description << ", but the faces that should use it could not be changed";
-        }
-
+  m_fileActions->create(
+    isImport ? m_importName : "new",
+    m_lastMaterialName,
+    m_newTextureForm->useOnSelectedFaces(),
+    [&](const auto& draftName) {
+      const auto size = m_newTextureForm->textureSize();
+      return isImport ? m_paintSession.create(draftName, m_importPreview->result())
+                      : m_paintSession.create(draftName, size->width, size->height);
+    })
+    | kdl::transform([&](const auto& draftName) {
         m_newTexturePanel->setOpen(false);
-        map.setCurrentMaterialName(newName);
-        openMaterial(newName);
+        openMaterial(draftName);
         updateContent();
         m_canvas->setFocus();
       })
