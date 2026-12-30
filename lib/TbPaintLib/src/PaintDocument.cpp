@@ -493,14 +493,12 @@ PaintRect PaintDocument::changeLayers(
 PaintRect PaintDocument::changeFrames(
   const std::function<void(std::vector<std::shared_ptr<PaintImage>>&)>& change)
 {
-  contract_pre(m_animation);
-
   auto layers = m_layers;
   for (auto& layer : layers)
   {
     change(layer.m_images);
   }
-  return changeLayers(std::move(layers));
+  return changeLayers(std::move(layers), m_animation.value_or(AnimationSettings{}));
 }
 
 std::optional<size_t> PaintDocument::changedFrame(const Step& step) const

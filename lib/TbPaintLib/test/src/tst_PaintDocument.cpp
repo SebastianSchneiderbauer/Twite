@@ -470,4 +470,17 @@ TEST_CASE("cropRepeated")
   CHECK(image.pixel(3, 0) == Red);
 }
 
+TEST_CASE("PaintDocument: the first frame operation starts the animation")
+{
+  auto document = PaintDocument{PaintImage{2, 2}};
+  document.addFrame(1);
+  CHECK(document.animation() == AnimationSettings{});
+  CHECK(document.frameCount() == 2);
+
+  document.undo();
+  CHECK(document.animation() == std::nullopt);
+  CHECK(document.frameCount() == 1);
+  CHECK(!document.canUndo());
+}
+
 } // namespace tb::paint

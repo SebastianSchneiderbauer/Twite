@@ -180,7 +180,10 @@ public:
   /** Keeps only the first frame. */
   PaintRect removeAnimation();
 
-  /** Inserts a transparent frame so that it has the given index. */
+  /**
+   * Inserts a transparent frame so that it has the given index. This also turns the
+   * document into an animated one, like duplicating a frame does.
+   */
   PaintRect addFrame(size_t index);
 
   /** Inserts a copy of a frame after it. */
