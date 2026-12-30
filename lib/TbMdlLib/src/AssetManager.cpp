@@ -353,6 +353,21 @@ Result<std::filesystem::path> AssetManager::newTextureFilePath(
     return Error{fmt::format("There is already a texture named {}.", materialName)};
   }
 
+  return newTextureRootPath()
+         | kdl::and_then([&](const auto& rootPath) -> Result<std::filesystem::path> {
+             const auto path = rootPath / kdl::path_add_extension(namePath, *extension);
+             if (fs::Disk::pathInfo(path) != fs::PathInfo::Unknown)
+             {
+               return Error{
+                 fmt::format("The file {} exists already.", path.filename().string())};
+             }
+             return path;
+           });
+}
+
+Result<std::filesystem::path> AssetManager::newTextureRootPath() const
+{
+  const auto& gameConfig = m_gameInfo.gameConfig;
   if (
     m_newAssetFolderPath.empty()
     || fs::Disk::pathInfo(m_newAssetFolderPath) != fs::PathInfo::Directory)
@@ -360,14 +375,43 @@ Result<std::filesystem::path> AssetManager::newTextureFilePath(
     return Error{
       fmt::format("Set the game path of {} in the preferences first.", gameConfig.name)};
   }
+  return fs::Disk::fixPath(m_newAssetFolderPath / gameConfig.materialConfig.root);
+}
 
-  const auto path = fs::Disk::fixPath(m_newAssetFolderPath / materialConfig.root)
-                    / kdl::path_add_extension(namePath, *extension);
-  if (fs::Disk::pathInfo(path) != fs::PathInfo::Unknown)
-  {
-    return Error{fmt::format("The file {} exists already.", path.filename().string())};
-  }
-  return path;
+Result<std::string> AssetManager::newTextureFolder(
+  const std::filesystem::path& folderPath) const
+{
+  return newTextureRootPath()
+         | kdl::and_then([&](const auto& rootPath) -> Result<std::string> {
+             // The same folder can have several paths because of links
+             auto error = std::error_code{};
+             auto folder =
+               std::filesystem::weakly_canonical(folderPath, error)
+                 .lexically_relative(std::filesystem::weakly_canonical(rootPath, error))
+                 .generic_string();
+             if (folder.ends_with('/'))
+             {
+               folder.pop_back();
+             }
+             if (folder == ".")
+             {
+               return std::string{};
+             }
+             if (error || folder.empty() || folder == ".." || folder.starts_with("../"))
+             {
+               return Error{fmt::format(
+                 "Maps only find textures inside of {}. Choose a folder in there.",
+                 rootPath.string())};
+             }
+             if (!isValidMaterialName(folder))
+             {
+               return Error{fmt::format(
+                 "The folder {} cannot be used because maps don't allow spaces or any of "
+                 "\" \\ : * ? < > | in texture names.",
+                 folder)};
+             }
+             return folder;
+           });
 }
 
 void AssetManager::loadEntityDefinitions(const AssetConfig& config)

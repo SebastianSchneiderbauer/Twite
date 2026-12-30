@@ -41,7 +41,7 @@ namespace gl
 {
 class ResourceManager;
 class Texture;
-}
+} // namespace gl
 
 namespace mdl
 {
@@ -149,6 +149,20 @@ public:
    * Fails with a message for the user if there cannot be a new material with that name.
    */
   Result<std::filesystem::path> newTextureFilePath(const std::string& materialName) const;
+
+  /**
+   * Returns the folder that contains all files that newTextureFilePath returns. It might
+   * not exist yet. Fails with a message for the user if the game path isn't set.
+   */
+  Result<std::filesystem::path> newTextureRootPath() const;
+
+  /**
+   * Returns the given folder on the disk as the first part of a material name, that is,
+   * relative to newTextureRootPath. The result is empty for that folder itself.
+   *
+   * Fails with a message for the user if new textures cannot be used from the folder.
+   */
+  Result<std::string> newTextureFolder(const std::filesystem::path& folderPath) const;
 
 private:
   void loadEntityDefinitions(const AssetConfig& config);

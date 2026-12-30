@@ -290,6 +290,37 @@ TEST_CASE("AssetManager")
       config.gamePath.clear();
       CHECK(newPath("new").is_error());
     }
+
+    SECTION("newTextureFolder")
+    {
+      auto newAssetManager =
+        AssetManager{environmentConfig, gameInfo, *taskManager, resourceManager, logger};
+      newAssetManager.reload(config);
+      const auto root = env.dir() / "mod/textures";
+      CHECK((newAssetManager.newTextureRootPath() | kdl::value()) == root);
+
+      const auto folder = [&](const std::filesystem::path& path) {
+        return newAssetManager.newTextureFolder(path);
+      };
+      CHECK((folder(root) | kdl::value()) == "");
+      CHECK((folder(root / "metal") | kdl::value()) == "metal");
+      CHECK((folder(root / "metal/old/") | kdl::value()) == "metal/old");
+      CHECK((folder(root / "metal/../wood") | kdl::value()) == "wood");
+
+      env.createDirectory("mod/textures/real");
+      std::filesystem::create_directory_symlink(root / "real", env.dir() / "link");
+      CHECK((folder(env.dir() / "link") | kdl::value()) == "real");
+
+      CHECK(folder(env.dir()).is_error());
+      CHECK(folder(env.dir() / "mod").is_error());
+      CHECK(folder(env.dir() / "mod/textures_anim").is_error());
+      CHECK(folder(root / "my metal").is_error());
+
+      config.gamePath.clear();
+      newAssetManager.reload(config);
+      CHECK(newAssetManager.newTextureRootPath().is_error());
+      CHECK(folder(root).is_error());
+    }
   }
 
   SECTION("textureFilePath")
