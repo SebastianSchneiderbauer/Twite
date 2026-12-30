@@ -187,6 +187,12 @@ QWidget* ViewPreferencePane::createViewPreferences()
                                      "28", "32", "36", "40", "48", "56", "64", "72"});
   m_rendererFontSizeCombo->setValidator(new QIntValidator{1, 96});
 
+  m_animatedTextures = new QCheckBox{};
+  m_animatedTextures->setObjectName("ViewPreferencePane_AnimatedTextures");
+  m_animatedTextures->setToolTip(
+    "Shows the controls for animated textures in the texture editor. They only move in "
+    "Godot. Existing animations keep working when this is off.");
+
   auto* layout = new FormWithSectionsLayout{};
   layout->setContentsMargins(
     LayoutConstants::DialogOuterMargin,
@@ -211,6 +217,9 @@ QWidget* ViewPreferencePane::createViewPreferences()
 
   layout->addSection("Material Browser");
   layout->addRow("Icon size", m_materialBrowserIconSizeCombo);
+
+  layout->addSection("Texture Editor");
+  layout->addRow("Animated textures", m_animatedTextures);
 
   layout->addSection("Fonts");
   layout->addRow("Renderer Font Size", m_rendererFontSizeCombo);
@@ -274,6 +283,11 @@ void ViewPreferencePane::bindEvents()
     &QComboBox::currentTextChanged,
     this,
     &ViewPreferencePane::rendererFontSizeChanged);
+  connect(
+    m_animatedTextures,
+    &QCheckBox::checkStateChanged,
+    this,
+    &ViewPreferencePane::animatedTexturesChanged);
 }
 
 bool ViewPreferencePane::canResetToDefaults()
@@ -296,6 +310,7 @@ void ViewPreferencePane::doResetToDefaults()
   prefs.resetToDefault(Preferences::Theme);
   prefs.resetToDefault(Preferences::MaterialBrowserIconSize);
   prefs.resetToDefault(Preferences::RendererFontSize);
+  prefs.resetToDefault(Preferences::AnimatedTextures);
 }
 
 void ViewPreferencePane::updateControls()
@@ -316,6 +331,7 @@ void ViewPreferencePane::updateControls()
     QSignalBlocker{m_materialBrowserIconSizeCombo};
 
   const auto rendererFontSizeBlocker = QSignalBlocker{m_rendererFontSizeCombo};
+  const auto animatedTexturesBlocker = QSignalBlocker{m_animatedTextures};
 
   auto& prefs = PreferenceManager::instance();
 
@@ -372,6 +388,7 @@ void ViewPreferencePane::updateControls()
 
   m_rendererFontSizeCombo->setCurrentText(
     QString::asprintf("%i", prefs.getPendingValue(Preferences::RendererFontSize)));
+  m_animatedTextures->setChecked(prefs.getPendingValue(Preferences::AnimatedTextures));
 }
 
 bool ViewPreferencePane::validate()
@@ -491,6 +508,13 @@ void ViewPreferencePane::rendererFontSizeChanged(const QString& str)
     auto& prefs = PreferenceManager::instance();
     prefs.set(Preferences::RendererFontSize, value);
   }
+}
+
+void ViewPreferencePane::animatedTexturesChanged(const int state)
+{
+  const auto value = state == Qt::Checked;
+  auto& prefs = PreferenceManager::instance();
+  prefs.set(Preferences::AnimatedTextures, value);
 }
 
 } // namespace tb::ui

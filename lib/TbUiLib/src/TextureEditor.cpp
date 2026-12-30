@@ -30,16 +30,19 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedLayout>
+#include <QTimer>
 #include <QToolButton>
 #include <QToolTip>
 #include <QVBoxLayout>
 
 #include "base/Logger.h"
+#include "base/PreferenceManager.h"
 #include "gl/Material.h"
 #include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
@@ -53,6 +56,8 @@
 #include "mdl/SelectionChange.h"
 #include "paint/PaintDocument.h"
 #include "paint/PaintPalette.h"
+#include "prefs/Preferences.h"
+#include "ui/AnimationPanel.h"
 #include "ui/ColorButton.h"
 #include "ui/ColorTable.h"
 #include "ui/CrossFade.h"
@@ -61,6 +66,7 @@
 #include "ui/MapDocument.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintCanvas.h"
+#include "ui/PaintFrameList.h"
 #include "ui/PaintLayerList.h"
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
@@ -76,6 +82,7 @@
 #include "kd/string_compare.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <ranges>
 #include <string>
@@ -307,13 +314,18 @@ bool TextureEditor::canRedo() const
 
 void TextureEditor::undo()
 {
-  m_canReplaceOpacity = false;
+  m_replaceableStep = std::nullopt;
   if (m_canvas->strokeActive())
   {
     m_canvas->cancelStroke();
   }
   else if (canUndo())
   {
+    // So that the user sees what is undone
+    if (const auto frame = paintDocument()->undoFrame())
+    {
+      setCurrentFrame(*frame);
+    }
     editSelection([](auto& document) { return document.undo(); });
     m_selection.undoMove();
     updateSelection();
@@ -322,9 +334,13 @@ void TextureEditor::undo()
 
 void TextureEditor::redo()
 {
-  m_canReplaceOpacity = false;
+  m_replaceableStep = std::nullopt;
   if (canRedo())
   {
+    if (const auto frame = paintDocument()->redoFrame())
+    {
+      setCurrentFrame(*frame);
+    }
     editSelection([](auto& document) { return document.redo(); });
     m_selection.redoMove();
     updateSelection();
@@ -342,12 +358,66 @@ void TextureEditor::setActiveLayer(const size_t layer)
       document && layer < document->layers().size() && layer != m_activeLayer)
   {
     m_canvas->finishStroke();
-    m_canReplaceOpacity = false;
+    m_replaceableStep = std::nullopt;
     m_selection.release();
     m_activeLayer = layer;
-    m_activeImage = &document->layers()[layer].image();
+    m_activeImage = &document->layers()[layer].image(m_currentFrame);
     updateLayers();
   }
+}
+
+size_t TextureEditor::currentFrame() const
+{
+  return m_currentFrame;
+}
+
+void TextureEditor::setCurrentFrame(const size_t frame)
+{
+  setPlaying(false);
+  if (const auto* document = paintDocument();
+      document && frame < document->frameCount() && frame != m_currentFrame)
+  {
+    m_canvas->finishStroke();
+    m_replaceableStep = std::nullopt;
+    m_selection.release();
+    m_currentFrame = frame;
+    m_activeImage = &document->layers()[m_activeLayer].image(frame);
+    showFrame();
+    updateLayers();
+  }
+}
+
+bool TextureEditor::isPlaying() const
+{
+  return m_playback.has_value();
+}
+
+void TextureEditor::setPlaying(const bool playing)
+{
+  if (playing == isPlaying())
+  {
+    return;
+  }
+  if (const auto* document = paintDocument();
+      playing && (!document || isImporting() || !AnimationPanel::canPlay(*document)))
+  {
+    return;
+  }
+
+  if (playing)
+  {
+    m_canvas->finishStroke();
+    m_playback = Playback{double(m_currentFrame)};
+    m_playbackClock.start();
+    m_playbackTimer->start();
+  }
+  else
+  {
+    m_playback = std::nullopt;
+    m_playbackTimer->stop();
+  }
+  m_animationPanel->setPlaying(playing);
+  showFrame();
 }
 
 paint::PaintRect TextureEditor::selection() const
@@ -394,6 +464,7 @@ void TextureEditor::startNew()
 void TextureEditor::startImport(NamedImage image)
 {
   m_canvas->finishStroke();
+  setPlaying(false);
 
   auto palette = std::vector<RgbaB>{};
   if (!m_lastMaterialName.empty())
@@ -451,6 +522,7 @@ QByteArray TextureEditor::saveState() const
     const auto brush = m_toolOptions->brush(tool);
     stream << qint32(brush.size) << qint32(brush.opacity);
   }
+  stream << m_animateButton->isChecked();
   return result;
 }
 
@@ -488,6 +560,11 @@ bool TextureEditor::restoreState(const QByteArray& state)
         m_toolOptions->setBrush(tool, {size, opacity});
       }
     }
+    auto animationVisible = false;
+    stream >> animationVisible;
+    m_animateButton->setChecked(
+      animationVisible && stream.status() == QDataStream::Ok
+      && pref(Preferences::AnimatedTextures));
     updateBrushPreview();
     return true;
   }
@@ -505,6 +582,12 @@ void TextureEditor::showEvent(QShowEvent* event)
   showCurrentTab();
 }
 
+void TextureEditor::hideEvent(QHideEvent* event)
+{
+  setPlaying(false);
+  QWidget::hideEvent(event);
+}
+
 void TextureEditor::keyPressEvent(QKeyEvent* event)
 {
   if (isImporting())
@@ -518,7 +601,7 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
   }
 
   // The canvas passes on the keys that it doesn't use
-  if (handleSelectionKey(event))
+  if (handleSelectionKey(event) || handleFrameKey(event))
   {
     return;
   }
@@ -566,6 +649,9 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
       return;
     case Qt::Key_L:
       m_layersButton->toggle();
+      return;
+    case Qt::Key_A:
+      m_animateButton->click();
       return;
     case Qt::Key_T:
       m_tilesButton->toggle();
@@ -646,6 +732,21 @@ void TextureEditor::createGui()
 
   m_layerPanel = new PaintLayerPanel{};
   m_layerSlidePanel = new SlidePanel{m_layerPanel};
+
+  m_animateButton = new QToolButton{};
+  m_animateButton->setObjectName("TextureEditor_Animate");
+  m_animateButton->setText(tr("Animate"));
+  m_animateButton->setCheckable(true);
+  m_animateButton->setAutoRaise(true);
+  m_animateButton->setFocusPolicy(Qt::NoFocus);
+
+  m_animationPanel = new AnimationPanel{};
+  m_animationSlidePanel = new SlidePanel{m_animationPanel};
+
+  m_playbackTimer = new QTimer{this};
+  m_playbackTimer->setInterval(8);
+  m_playbackTimer->setTimerType(Qt::PreciseTimer);
+  connect(m_playbackTimer, &QTimer::timeout, this, &TextureEditor::continuePlaying);
 
   m_newTextureForm = new NewTextureForm{};
   m_newTexturePanel = new SlidePanel{m_newTextureForm};
@@ -773,6 +874,7 @@ void TextureEditor::createGui()
   headerLayout->addWidget(m_nameLabel, 1);
   headerLayout->addWidget(m_forkButton);
   headerLayout->addWidget(m_layersButton);
+  headerLayout->addWidget(m_animateButton);
   headerLayout->addWidget(m_zoomButton);
 
   m_header = new QWidget{};
@@ -790,6 +892,7 @@ void TextureEditor::createGui()
   layout->addWidget(m_header);
   layout->addWidget(m_newTexturePanel);
   layout->addWidget(m_layerSlidePanel);
+  layout->addWidget(m_animationSlidePanel);
   layout->addLayout(m_contentLayout, 1);
   layout->addWidget(m_footer);
   setLayout(layout);
@@ -943,6 +1046,57 @@ void TextureEditor::createGui()
   });
   connect(layerList, &PaintLayerList::finished, this, [&]() { m_canvas->setFocus(); });
 
+  connect(
+    m_animateButton, &QToolButton::clicked, this, &TextureEditor::toggleAnimationPanel);
+  connect(
+    m_animateButton,
+    &QToolButton::toggled,
+    this,
+    &TextureEditor::updateAnimationPanelOpen);
+  connect(m_animationPanel, &AnimationPanel::playClicked, this, [&]() {
+    setPlaying(!isPlaying());
+    m_canvas->setFocus();
+  });
+  connect(m_animationPanel, &AnimationPanel::frameAdded, this, [&]() {
+    const auto newFrame = m_currentFrame + 1;
+    editLayers([&](auto& document) { return document.addFrame(newFrame); });
+    setCurrentFrame(newFrame);
+  });
+  connect(m_animationPanel, &AnimationPanel::animationRemoved, this, [&]() {
+    setCurrentFrame(0);
+    editLayers([](auto& document) { return document.removeAnimation(); });
+    m_canvas->setFocus();
+  });
+  connect(
+    m_animationPanel,
+    &AnimationPanel::settingsChanged,
+    this,
+    &TextureEditor::setAnimation);
+
+  auto* frameList = &m_animationPanel->list();
+  connect(
+    frameList, &PaintFrameList::frameSelected, this, &TextureEditor::setCurrentFrame);
+  connect(frameList, &PaintFrameList::frameDuplicated, this, [&](const auto frame) {
+    if (paintDocument()->frameCount() < AnimationPanel::maxFrameCount(*paintDocument()))
+    {
+      editLayers([&](auto& document) { return document.duplicateFrame(frame); });
+      setCurrentFrame(frame + 1);
+    }
+  });
+  connect(frameList, &PaintFrameList::frameRemoved, this, [&](const auto frame) {
+    setPlaying(false);
+    editLayers([&](auto& document) { return document.removeFrame(frame); });
+  });
+  connect(
+    frameList,
+    &PaintFrameList::frameMoved,
+    this,
+    [&](const auto frame, const auto newIndex) {
+      setPlaying(false);
+      editLayers([&](auto& document) { return document.moveFrame(frame, newIndex); });
+    });
+  connect(frameList, &PaintFrameList::finished, this, [&]() { m_canvas->setFocus(); });
+
   connect(m_zoomButton, &QToolButton::clicked, m_canvas, &PaintCanvas::zoomToFit);
   connect(m_canvas, &PaintCanvas::zoomChanged, this, &TextureEditor::updateZoom);
   connect(m_canvas, &PaintCanvas::reshapeStarted, this, &TextureEditor::startReshape);
@@ -980,6 +1134,15 @@ void TextureEditor::connectObservers()
     m_notifierConnection += notifier->connect([&](const auto&) { updateFaceOutline(); });
   }
 
+  m_notifierConnection +=
+    PreferenceManager::instance().preferenceDidChangeNotifier.connect(
+      [&](const auto& path) {
+        if (path == Preferences::AnimatedTextures.path)
+        {
+          animatedTexturesPreferenceDidChange();
+        }
+      });
+
   m_notifierConnection += m_paintSession.paintDocumentDidChangeNotifier.connect(
     [&](const auto& changedDocument, const auto& rect) {
       updateTabs();
@@ -988,6 +1151,11 @@ void TextureEditor::connectObservers()
         if (!m_isEditingSelection)
         {
           m_selection.release();
+        }
+        if (!changedDocument.strokeActive())
+        {
+          findActiveImage();
+          showFrame();
         }
         m_canvas->documentDidChange(rect);
         updateName();
@@ -1182,6 +1350,7 @@ void TextureEditor::setCurrentTab(const std::optional<size_t> index)
     {
       m_canvas->finishStroke();
       m_tabs[*oldTab].activeLayer = m_activeLayer;
+      m_tabs[*oldTab].currentFrame = m_currentFrame;
       m_tabs[*oldTab].view = m_canvas->viewState();
     }
     closeMaterial();
@@ -1272,6 +1441,7 @@ void TextureEditor::showCurrentTab()
   if (!materialName.empty() && materialName == m_materialName)
   {
     updateName();
+    updateAnimation();
     return;
   }
 
@@ -1295,8 +1465,10 @@ void TextureEditor::showCurrentTab()
     m_activeLayer = tab.activeLayer && *tab.activeLayer < document->layers().size()
                       ? *tab.activeLayer
                       : initialLayer(*document);
+    m_currentFrame = std::min(tab.currentFrame, document->frameCount() - 1);
     m_activeImage = nullptr;
-    m_canReplaceOpacity = false;
+    m_replaceableStep = std::nullopt;
+    showFrame();
     updateName();
     updateLayers();
     updateContent();
@@ -1324,6 +1496,13 @@ void TextureEditor::updateSaveError()
                     }) | kdl::transform_error([](const auto& e) {
                       return QString::fromStdString(e.msg);
                     }) | kdl::value();
+  m_animationError = !materialExists(materialName)
+                       ? QString{}
+                       : m_paintSession.checkAnimatable(materialName)
+                           | kdl::transform([]() { return QString{}; })
+                           | kdl::transform_error(
+                             [](const auto& e) { return QString::fromStdString(e.msg); })
+                           | kdl::value();
 }
 
 void TextureEditor::closeMaterial()
@@ -1334,9 +1513,16 @@ void TextureEditor::closeMaterial()
     {
       m_newTexturePanel->setOpen(false);
     }
+    setPlaying(false);
+    if (paintDocument())
+    {
+      // The map views only show other frames while the texture is edited
+      m_paintSession.show(m_materialName, {});
+    }
     m_canvas->setDocument(nullptr);
     setSelection({});
     m_layerPanel->setDocument(nullptr, 0);
+    m_animationPanel->setDocument(nullptr, 0);
     const auto materialName = std::exchange(m_materialName, std::string{});
     m_paintSession.close(materialName);
     emit undoStateChanged();
@@ -1366,6 +1552,7 @@ void TextureEditor::updateContent()
   m_header->setEnabled(!isImporting());
   m_footer->setEnabled(!isImporting());
   updateLayerPanelOpen();
+  updateAnimationPanelOpen();
   updateFaceOutline();
 }
 
@@ -1391,6 +1578,28 @@ void TextureEditor::updateName()
                            : name);
 }
 
+void TextureEditor::findActiveImage()
+{
+  const auto& layers = paintDocument()->layers();
+  const auto frameCount = paintDocument()->frameCount();
+  for (size_t layer = 0; layer < layers.size(); ++layer)
+  {
+    for (size_t frame = 0; frame < frameCount; ++frame)
+    {
+      if (&layers[layer].image(frame) == m_activeImage)
+      {
+        m_activeLayer = layer;
+        m_currentFrame = frame;
+        return;
+      }
+    }
+  }
+
+  m_activeLayer = std::min(m_activeLayer, layers.size() - 1);
+  m_currentFrame = std::min(m_currentFrame, frameCount - 1);
+  m_activeImage = &layers[m_activeLayer].image(m_currentFrame);
+}
+
 void TextureEditor::updateLayers()
 {
   const auto* document = paintDocument();
@@ -1400,19 +1609,15 @@ void TextureEditor::updateLayers()
     return;
   }
 
+  findActiveImage();
   const auto& layers = document->layers();
-  const auto it = std::ranges::find_if(
-    layers, [&](const auto& layer) { return &layer.image() == m_activeImage; });
-  m_activeLayer = it != layers.end() ? size_t(it - layers.begin())
-                                     : std::min(m_activeLayer, layers.size() - 1);
-  m_activeImage = &layers[m_activeLayer].image();
-
-  m_layerPanel->setDocument(document, m_activeLayer);
+  m_layerPanel->setDocument(document, m_activeLayer, m_currentFrame);
   m_layersButton->setText(
     layers.size() > 1 ? tr("Layers (%1)").arg(layers.size()) : tr("Layers"));
   m_layersButton->setToolTip(
     tr("Show the layers (L)\nStrokes go to \"%1\"")
       .arg(QString::fromStdString(layers[m_activeLayer].name())));
+  updateAnimation();
 }
 
 void TextureEditor::updateLayerPanelOpen()
@@ -1425,11 +1630,194 @@ void TextureEditor::updateLayerPanelOpen()
   }
 }
 
+void TextureEditor::showFrame()
+{
+  if (const auto* document = paintDocument())
+  {
+    auto shownFrame = ShownFrame{m_currentFrame};
+    if (m_playback)
+    {
+      shownFrame.frame = std::min(size_t(m_playback->frame), document->frameCount() - 1);
+      shownFrame.scrollX =
+        paint::wrapPosition(int(std::lround(m_playback->scrollX)), document->width());
+      shownFrame.scrollY =
+        paint::wrapPosition(int(std::lround(m_playback->scrollY)), document->height());
+    }
+    m_canvas->setShownFrame(shownFrame);
+    m_paintSession.show(m_materialName, shownFrame);
+    m_animationPanel->list().setPlayingFrame(
+      m_playback ? std::optional{shownFrame.frame} : std::nullopt);
+  }
+}
+
+void TextureEditor::continuePlaying()
+{
+  const auto* document = paintDocument();
+  if (!document || !AnimationPanel::canPlay(*document))
+  {
+    setPlaying(false);
+    return;
+  }
+
+  // Continues from the current position, so that nothing jumps when a value changes
+  const auto seconds = double(m_playbackClock.nsecsElapsed()) / 1e9;
+  m_playbackClock.restart();
+  const auto& settings = *document->animation();
+  m_playback->frame = std::fmod(
+    m_playback->frame + settings.framesPerSecond * seconds,
+    double(document->frameCount()));
+  m_playback->scrollX =
+    std::fmod(m_playback->scrollX + settings.scrollX * seconds, document->width());
+  m_playback->scrollY =
+    std::fmod(m_playback->scrollY + settings.scrollY * seconds, document->height());
+  showFrame();
+}
+
+void TextureEditor::updateAnimation()
+{
+  if (const auto* document = paintDocument(); document && !document->strokeActive())
+  {
+    if (m_animationSlidePanel->isOpen())
+    {
+      m_animationPanel->setDocument(document, m_currentFrame);
+    }
+
+    const auto frameCount = document->frameCount();
+    const auto canAnimate = m_animationError.isEmpty() || document->animation();
+    m_animateButton->setText(
+      frameCount > 1 ? tr("Animate (%1/%2)").arg(m_currentFrame + 1).arg(frameCount)
+                     : tr("Animate"));
+    m_animateButton->setEnabled(canAnimate);
+    m_animateButton->setToolTip(
+      canAnimate ? tr("Make this texture move (A)") : m_animationError);
+    updateAnimationPanelOpen();
+  }
+}
+
+void TextureEditor::updateAnimationPanelOpen()
+{
+  const auto wasOpen = m_animationSlidePanel->isOpen();
+  const auto isOpen =
+    m_animateButton->isChecked() && m_animateButton->isEnabledTo(m_header)
+    && pref(Preferences::AnimatedTextures) && !m_materialName.empty() && !isImporting();
+  m_animationSlidePanel->setOpen(isOpen);
+  if (isOpen && !wasOpen)
+  {
+    m_animationPanel->setDocument(paintDocument(), m_currentFrame);
+  }
+  if (!isOpen)
+  {
+    // Nothing would show how to stop it
+    setPlaying(false);
+    if (m_animationSlidePanel->isAncestorOf(focusWidget()))
+    {
+      m_canvas->setFocus();
+    }
+  }
+}
+
+/** The button was clicked, so it already has its new state. */
+void TextureEditor::toggleAnimationPanel()
+{
+  if (m_animateButton->isChecked() && !pref(Preferences::AnimatedTextures))
+  {
+    m_animateButton->setChecked(false);
+    askToTurnOnAnimations();
+  }
+}
+
+void TextureEditor::askToTurnOnAnimations()
+{
+  auto* messageBox = new QMessageBox{this};
+  messageBox->setObjectName("TextureEditor_TurnOnAnimations");
+  messageBox->setAttribute(Qt::WA_DeleteOnClose);
+  messageBox->setText(tr("Turn on animated textures?"));
+  messageBox->setInformativeText(tr(
+    "They only move in Godot, with Qodot or another map loader that uses a Godot "
+    "material (.tres) with the same name as the texture. Everywhere else, the texture "
+    "stays still and shows its first frame."));
+  auto* turnOnButton = messageBox->addButton(tr("Turn On"), QMessageBox::AcceptRole);
+  messageBox->addButton(QMessageBox::Cancel);
+  messageBox->setDefaultButton(turnOnButton);
+  connect(turnOnButton, &QPushButton::clicked, this, [&]() {
+    auto& prefs = PreferenceManager::instance();
+    prefs.set(Preferences::AnimatedTextures, true);
+    prefs.saveChanges();
+    m_animateButton->setChecked(true);
+    m_canvas->setFocus();
+  });
+  messageBox->open();
+}
+
+void TextureEditor::animatedTexturesPreferenceDidChange()
+{
+  if (!pref(Preferences::AnimatedTextures))
+  {
+    // Without the controls, only the first frame can be edited
+    m_animateButton->setChecked(false);
+    setCurrentFrame(0);
+  }
+}
+
+void TextureEditor::setAnimation(
+  const paint::AnimationSettings& settings, const bool replacesPrevious)
+{
+  m_canvas->finishStroke();
+
+  // Several clicks on the arrows of a field are one undo step
+  const auto undoPrevious =
+    replacesPrevious && m_replaceableStep == ReplaceableStep::Animation;
+  m_paintSession.edit(m_materialName, [&](auto& document) {
+    if (undoPrevious)
+    {
+      document.undo();
+    }
+    m_replaceableStep = document.animation() != settings
+                          ? std::optional{ReplaceableStep::Animation}
+                          : std::nullopt;
+    return document.setAnimation(settings);
+  });
+}
+
+/** Returns false if the key does nothing with the frames. */
+bool TextureEditor::handleFrameKey(QKeyEvent* event)
+{
+  const auto* document = paintDocument();
+  if (
+    !document || !pref(Preferences::AnimatedTextures) || m_canvas->strokeActive()
+    || (event->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier)
+  {
+    return false;
+  }
+
+  const auto frameCount = document->frameCount();
+  switch (event->key())
+  {
+  case Qt::Key_Return:
+  case Qt::Key_Enter:
+    if (!isPlaying() && AnimationPanel::canPlay(*document))
+    {
+      // It must be visible how to stop it
+      m_animateButton->setChecked(true);
+    }
+    setPlaying(!isPlaying());
+    return true;
+  case Qt::Key_Left:
+    setCurrentFrame((m_currentFrame + frameCount - 1) % frameCount);
+    return true;
+  case Qt::Key_Right:
+    setCurrentFrame((m_currentFrame + 1) % frameCount);
+    return true;
+  default:
+    return false;
+  }
+}
+
 void TextureEditor::editLayers(
   const std::function<paint::PaintRect(paint::PaintDocument&)>& edit)
 {
   m_canvas->finishStroke();
-  m_canReplaceOpacity = false;
+  m_replaceableStep = std::nullopt;
   m_paintSession.edit(m_materialName, edit);
 }
 
@@ -1456,11 +1844,13 @@ void TextureEditor::setLayerOpacity(const uint8_t opacity, const bool replacesPr
   m_canvas->finishStroke();
 
   // One drag of the slider is one undo step
-  const auto undoPrevious = replacesPrevious && m_canReplaceOpacity;
+  const auto undoPrevious =
+    replacesPrevious && m_replaceableStep == ReplaceableStep::Opacity;
   m_paintSession.edit(m_materialName, [&](auto& document) {
     const auto undoRect = undoPrevious ? document.undo() : paint::PaintRect{};
     const auto rect = document.setLayerOpacity(m_activeLayer, opacity);
-    m_canReplaceOpacity = !rect.empty();
+    m_replaceableStep =
+      rect.empty() ? std::nullopt : std::optional{ReplaceableStep::Opacity};
     return merge(undoRect, rect);
   });
 }
@@ -1686,7 +2076,12 @@ void TextureEditor::updatePalette()
   m_colors.clear();
   if (const auto* document = paintDocument())
   {
-    const auto pixels = document->flatten(document->bounds());
+    auto pixels = std::vector<unsigned char>{};
+    for (size_t frame = 0; frame < document->frameCount(); ++frame)
+    {
+      const auto framePixels = document->flatten(document->bounds(), frame);
+      pixels.insert(pixels.end(), framePixels.begin(), framePixels.end());
+    }
     for (const auto& color : paint::makePalette(pixels, MaxPaletteSize))
     {
       m_colors.push_back(toQColor(color));
@@ -1805,11 +2200,12 @@ void TextureEditor::changeSelection(
   const std::function<paint::PaintRect(paint::PaintDocument&)>& change)
 {
   m_canvas->finishStroke();
+  setPlaying(false);
   if (!m_selection.shape().empty() && canDrawOnActiveLayer())
   {
-    m_canReplaceOpacity = false;
+    m_replaceableStep = std::nullopt;
     editSelection([&](auto& document) {
-      document.beginStroke(m_activeLayer);
+      document.beginStroke(m_activeLayer, m_currentFrame);
       const auto rect = change(document);
       m_selection.finishMove(document.endStroke());
       return rect;
@@ -1827,11 +2223,12 @@ void TextureEditor::moveSelection(const int x, const int y)
 
 void TextureEditor::eraseSelection()
 {
+  setPlaying(false);
   if (canDrawOnActiveLayer())
   {
-    m_canReplaceOpacity = false;
+    m_replaceableStep = std::nullopt;
     editSelection([&](auto& document) {
-      document.beginStroke(m_activeLayer);
+      document.beginStroke(m_activeLayer, m_currentFrame);
       const auto rect = m_selection.erase(document);
       document.endStroke();
       return rect;
@@ -1882,14 +2279,21 @@ bool TextureEditor::handleSelectionKey(QKeyEvent* event)
 void TextureEditor::startReshape()
 {
   m_strokeTool = std::nullopt;
+  if (isPlaying())
+  {
+    // The user sees another frame than the one that would change
+    m_strokeTool = std::nullopt;
+    setPlaying(false);
+    return;
+  }
   if (canDrawOnActiveLayer())
   {
     m_strokeTool = PaintTool::Select;
     m_strokeUsedColor = false;
     m_movesSelection = true;
-    m_canReplaceOpacity = false;
+    m_replaceableStep = std::nullopt;
     editSelection([&](auto& document) {
-      document.beginStroke(m_activeLayer);
+      document.beginStroke(m_activeLayer, m_currentFrame);
       return paint::PaintRect{};
     });
   }
@@ -1908,6 +2312,14 @@ void TextureEditor::continueReshape(const paint::SelectionShape& shape)
 
 void TextureEditor::startStroke(const QPoint& pixel)
 {
+  if (isPlaying())
+  {
+    // The user sees another frame than the one that would change
+    m_strokeTool = std::nullopt;
+    setPlaying(false);
+    return;
+  }
+
   m_colorBeforeStroke = m_color;
   m_strokeUsedColor = false;
   m_strokeTool = QGuiApplication::keyboardModifiers() & Qt::AltModifier
@@ -1941,9 +2353,9 @@ void TextureEditor::startStroke(const QPoint& pixel)
     return;
   }
 
-  m_canReplaceOpacity = false;
+  m_replaceableStep = std::nullopt;
   editSelection([&](auto& document) {
-    document.beginStroke(m_activeLayer);
+    document.beginStroke(m_activeLayer, m_currentFrame);
     return paint::PaintRect{};
   });
 
@@ -2121,7 +2533,7 @@ bool TextureEditor::pickColor(const QPoint& pixel)
     return false;
   }
 
-  const auto pixels = document->flatten({x, y, 1, 1});
+  const auto pixels = document->flatten({x, y, 1, 1}, m_currentFrame);
   if (pixels[3] == 0)
   {
     return false;

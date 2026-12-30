@@ -11,6 +11,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ActionManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ActionMenu.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AnimationManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AnimationPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AppController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AppInfoPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AutoSizeTableRows.cpp
@@ -126,6 +127,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ObjExportDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/OnePaneMapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintCanvas.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintFrameList.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintLayerList.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintLayerPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintToggleButton.cpp
@@ -213,6 +215,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ActionManager.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ActionMenu.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/AnimationManager.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/AnimationPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/AppController.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/AppInfoPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/AutoSizeTableRows.h
@@ -329,6 +332,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ObjExportDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/OnePaneMapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintCanvas.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintFrameList.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintLayerList.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintLayerPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/PaintToggleButton.h

@@ -19,11 +19,13 @@
 
 #include <QClipboard>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QSlider>
@@ -31,6 +33,7 @@
 #include <QWindow>
 #include <QtTest/QTest>
 
+#include "base/PreferenceManager.h"
 #include "fs/TestEnvironment.h"
 #include "gl/GlManager.h"
 #include "gl/ResourceManager.h"
@@ -47,6 +50,8 @@
 #include "mdl/TestFactory.h"
 #include "mdl/WorldNode.h"
 #include "paint/PaintDocument.h"
+#include "prefs/Preferences.h"
+#include "ui/AnimationPanel.h"
 #include "ui/AppController.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
@@ -58,6 +63,7 @@
 #include "ui/MapWindow.h"
 #include "ui/NewTextureForm.h"
 #include "ui/PaintCanvas.h"
+#include "ui/PaintFrameList.h"
 #include "ui/PaintLayerList.h"
 #include "ui/PaintLayerPanel.h"
 #include "ui/PaintSession.h"
@@ -173,6 +179,8 @@ TEST_CASE("TextureEditor")
     e.createFile("textures/wall.tga", makeTga(8, 4));
     e.createFile("textures/floor.tga", makeTga(16, 16));
     e.createFile("textures/broken.tga", "not an image");
+    e.createFile("project.godot", "");
+    e.createFile("textures/floor.tres", "[gd_resource type=\"StandardMaterial3D\"]");
   }};
 
   auto gameInfo = mdl::DefaultGameInfo;
@@ -469,6 +477,302 @@ TEST_CASE("TextureEditor")
         CHECK(otherEditor.restoreState(editor.saveState()));
         CHECK(otherEditor.findChild<QToolButton*>("TextureEditor_Layers")->isChecked());
       }
+    }
+
+    SECTION("animation")
+    {
+      auto& prefs = PreferenceManager::instance();
+      prefs.set(Preferences::AnimatedTextures, false);
+
+      map.setCurrentMaterialName("wall");
+      editor.show();
+
+      const auto* paintDocument = session.document("wall");
+      REQUIRE(paintDocument != nullptr);
+      auto* animateButton = editor.findChild<QToolButton*>("TextureEditor_Animate");
+      auto* panel = editor.findChild<AnimationPanel*>();
+      auto* frameList = editor.findChild<PaintFrameList*>();
+      auto* addButton = editor.findChild<QToolButton*>("AnimationPanel_Add");
+      auto* duplicateButton = editor.findChild<QToolButton*>("AnimationPanel_Duplicate");
+      auto* removeButton = editor.findChild<QToolButton*>("AnimationPanel_Remove");
+      auto* playButton = editor.findChild<QToolButton*>("AnimationPanel_Play");
+      auto* removeAnimationButton =
+        editor.findChild<QToolButton*>("AnimationPanel_RemoveAnimation");
+      auto* speed = editor.findChild<QDoubleSpinBox*>("AnimationPanel_Speed");
+      auto* scrollX = editor.findChild<QDoubleSpinBox*>("AnimationPanel_ScrollX");
+      REQUIRE(panel != nullptr);
+      REQUIRE(frameList != nullptr);
+
+      const auto findPopup = [&]() {
+        return editor.findChild<QMessageBox*>("TextureEditor_TurnOnAnimations");
+      };
+      const auto framePixel = [&](const size_t frame, const int x, const int y) {
+        const auto pixels = paintDocument->flatten({x, y, 1, 1}, frame);
+        return RgbaB{pixels[0], pixels[1], pixels[2], pixels[3]};
+      };
+      const auto draw = [&](const int x, const int y) {
+        QTest::mouseClick(
+          &editor.canvas(), Qt::LeftButton, {}, positionOf(editor.canvas(), x, y));
+      };
+      const auto framePosition = [&](const size_t frame) {
+        return QPoint{frameList->cellCenter(frame), PaintFrameList::CellHeight / 2};
+      };
+
+      SECTION("must be turned on first")
+      {
+        animateButton->click();
+        CHECK(!panel->isVisible());
+        CHECK(!animateButton->isChecked());
+        REQUIRE(findPopup() != nullptr);
+
+        SECTION("which can be cancelled")
+        {
+          findPopup()->button(QMessageBox::Cancel)->click();
+          CHECK(!pref(Preferences::AnimatedTextures));
+          CHECK(!panel->isVisible());
+        }
+
+        SECTION("only once")
+        {
+          findPopup()->defaultButton()->click();
+          CHECK(pref(Preferences::AnimatedTextures));
+          CHECK(panel->isVisible());
+          CHECK(animateButton->isChecked());
+          QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+          animateButton->click();
+          CHECK(!animateButton->isChecked());
+          animateButton->click();
+          CHECK(animateButton->isChecked());
+          CHECK(findPopup() == nullptr);
+        }
+        CHECK(paintDocument->animation() == std::nullopt);
+        CHECK(!paintDocument->canUndo());
+      }
+
+      SECTION("is not possible for a texture with another material")
+      {
+        CHECK(animateButton->isEnabled());
+        map.setCurrentMaterialName("floor");
+        CHECK(!animateButton->isEnabled());
+        CHECK(animateButton->toolTip().contains("own Godot material"));
+      }
+
+      SECTION("when it's turned on")
+      {
+        prefs.set(Preferences::AnimatedTextures, true);
+        animateButton->click();
+        REQUIRE(panel->isVisible());
+        CHECK(!removeButton->isEnabled());
+        CHECK(!playButton->isEnabled());
+        CHECK(!removeAnimationButton->isEnabled());
+
+        SECTION("strokes and undo belong to a frame")
+        {
+          editor.setColor(QColor{255, 0, 0});
+          duplicateButton->click();
+          CHECK(editor.currentFrame() == 1);
+          CHECK(paintDocument->frameCount() == 2);
+          CHECK(animateButton->text() == "Animate (2/2)");
+
+          draw(1, 1);
+          CHECK(framePixel(0, 1, 1) == Blue);
+          CHECK(framePixel(1, 1, 1) == Red);
+
+          editor.setCurrentFrame(0);
+          editor.setTool(PaintTool::Eyedropper);
+          draw(1, 1);
+          CHECK(editor.color() == QColor{0, 0, 255});
+
+          editor.undo();
+          CHECK(editor.currentFrame() == 1);
+          CHECK(framePixel(1, 1, 1) == Blue);
+          editor.setCurrentFrame(0);
+          editor.redo();
+          CHECK(editor.currentFrame() == 1);
+
+          editor.undo();
+          editor.undo();
+          CHECK(paintDocument->frameCount() == 1);
+          CHECK(paintDocument->animation() == std::nullopt);
+          CHECK(editor.currentFrame() == 0);
+          CHECK(!editor.canUndo());
+        }
+
+        SECTION("frames can be added, moved and removed")
+        {
+          addButton->click();
+          CHECK(framePixel(1, 0, 0).get<ColorChannel::a>() == 0);
+          duplicateButton->click();
+          CHECK(paintDocument->frameCount() == 3);
+          CHECK(editor.currentFrame() == 2);
+          QTest::qWait(400);
+
+          // the current frame follows its image
+          const auto* image = &paintDocument->layers()[0].image(0);
+          QTest::mousePress(frameList, Qt::LeftButton, {}, framePosition(0));
+          CHECK(editor.currentFrame() == 0);
+          QTest::mouseMove(frameList, framePosition(1));
+          QTest::mouseMove(frameList, framePosition(2));
+          QTest::mouseRelease(frameList, Qt::LeftButton, {}, framePosition(2));
+          CHECK(&paintDocument->layers()[0].image(2) == image);
+          CHECK(editor.currentFrame() == 2);
+
+          editor.undo();
+          CHECK(editor.currentFrame() == 0);
+
+          removeButton->click();
+          CHECK(paintDocument->frameCount() == 2);
+          CHECK(editor.currentFrame() == 0);
+
+          QTest::keyClick(&editor.canvas(), Qt::Key_Left);
+          CHECK(editor.currentFrame() == 1);
+          QTest::keyClick(&editor.canvas(), Qt::Key_Right);
+          CHECK(editor.currentFrame() == 0);
+
+          QTest::keyClick(frameList, Qt::Key_Right);
+          CHECK(editor.currentFrame() == 1);
+          QTest::keyClick(frameList, Qt::Key_Delete);
+          CHECK(paintDocument->frameCount() == 1);
+          CHECK(editor.currentFrame() == 0);
+        }
+
+        SECTION("there is a limit")
+        {
+          CHECK(AnimationPanel::maxFrameCount(*paintDocument) == 2048);
+          const auto wide = paint::PaintDocument{paint::PaintImage{4096, 1}};
+          CHECK(AnimationPanel::maxFrameCount(wide) == 4);
+
+          panel->setDocument(&wide, 0);
+          CHECK(addButton->isEnabled());
+
+          auto images = std::vector<paint::PaintImage>(4, paint::PaintImage{4096, 1});
+          auto layers = std::vector<paint::PaintLayer>{};
+          layers.emplace_back("Background", std::move(images));
+          const auto full =
+            paint::PaintDocument{std::move(layers), paint::AnimationSettings{}};
+          panel->setDocument(&full, 0);
+          CHECK(!addButton->isEnabled());
+          CHECK(!duplicateButton->isEnabled());
+          CHECK(addButton->toolTip().contains("16384"));
+          panel->setDocument(paintDocument, 0);
+        }
+
+        SECTION("changing one value is one undo step")
+        {
+          speed->stepUp();
+          speed->stepUp();
+          CHECK(paintDocument->animation()->framesPerSecond == 10.0);
+          scrollX->stepDown();
+          CHECK(paintDocument->animation()->scrollX == -1.0);
+
+          editor.undo();
+          CHECK(paintDocument->animation()->scrollX == 0.0);
+          CHECK(speed->value() == 10.0);
+          editor.undo();
+          CHECK(paintDocument->animation() == std::nullopt);
+          CHECK(speed->value() == 8.0);
+          CHECK(!editor.canUndo());
+
+          // undone steps are not replaced
+          speed->stepUp();
+          CHECK(paintDocument->animation()->framesPerSecond == 9.0);
+        }
+
+        SECTION("plays")
+        {
+          duplicateButton->click();
+          editor.setColor(QColor{255, 0, 0});
+          draw(1, 1);
+          editor.setCurrentFrame(0);
+
+          // The preview of the brush must not cover the pixel
+          auto leaveEvent = QEvent{QEvent::Leave};
+          QCoreApplication::sendEvent(&editor.canvas(), &leaveEvent);
+
+          const auto shownColor = [&]() {
+            auto image = QImage{editor.canvas().size(), QImage::Format_RGB32};
+            editor.canvas().render(&image);
+            return image.pixelColor(positionOf(editor.canvas(), 1, 1));
+          };
+          CHECK(shownColor() == QColor{0, 0, 255});
+
+          playButton->click();
+          CHECK(editor.isPlaying());
+          CHECK(QTest::qWaitFor([&]() { return shownColor() == QColor{255, 0, 0}; }));
+          CHECK(editor.currentFrame() == 0);
+
+          SECTION("until the user clicks, which doesn't draw")
+          {
+            draw(3, 3);
+            CHECK(!editor.isPlaying());
+            CHECK(framePixel(0, 3, 3) == Blue);
+            CHECK(framePixel(1, 3, 3) == Blue);
+            CHECK(shownColor() == QColor{0, 0, 255});
+            draw(3, 3);
+            CHECK(framePixel(0, 3, 3) == Red);
+          }
+
+          SECTION("until the panel closes")
+          {
+            animateButton->click();
+            CHECK(!editor.isPlaying());
+          }
+
+          SECTION("until another texture is shown")
+          {
+            map.setCurrentMaterialName("floor");
+            CHECK(!editor.isPlaying());
+          }
+
+          SECTION("until the animation is removed")
+          {
+            removeAnimationButton->click();
+            CHECK(!editor.isPlaying());
+            CHECK(paintDocument->frameCount() == 1);
+            CHECK(paintDocument->animation() == std::nullopt);
+          }
+
+          SECTION("until Return is pressed")
+          {
+            QTest::keyClick(&editor.canvas(), Qt::Key_Return);
+            CHECK(!editor.isPlaying());
+            QTest::keyClick(&editor.canvas(), Qt::Key_Return);
+            CHECK(editor.isPlaying());
+          }
+
+          SECTION("until the pane is hidden")
+          {
+            editor.hide();
+            CHECK(!editor.isPlaying());
+          }
+        }
+
+        SECTION("turning it off only hides the controls")
+        {
+          duplicateButton->click();
+          prefs.set(Preferences::AnimatedTextures, false);
+          CHECK(!animateButton->isChecked());
+          CHECK(editor.currentFrame() == 0);
+          CHECK(paintDocument->frameCount() == 2);
+        }
+
+        SECTION("remembers the open panel")
+        {
+          const auto state = editor.saveState();
+          animateButton->click();
+          CHECK(!animateButton->isChecked());
+          CHECK(editor.restoreState(state));
+          CHECK(animateButton->isChecked());
+
+          prefs.set(Preferences::AnimatedTextures, false);
+          CHECK(editor.restoreState(state));
+          CHECK(!animateButton->isChecked());
+          CHECK(findPopup() == nullptr);
+        }
+      }
+
+      prefs.set(Preferences::AnimatedTextures, false);
     }
 
     SECTION("imports an image")

@@ -20,6 +20,7 @@
 #pragma once
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QWidget>
 
 #include "base/Color.h"
@@ -41,6 +42,7 @@
 class QLabel;
 class QPoint;
 class QStackedLayout;
+class QTimer;
 class QToolButton;
 
 namespace tb::mdl
@@ -51,11 +53,13 @@ struct SelectionChange;
 
 namespace tb::paint
 {
+struct AnimationSettings;
 class PaintDocument;
 } // namespace tb::paint
 
 namespace tb::ui
 {
+class AnimationPanel;
 class ColorButton;
 class ColorTable;
 class MapDocument;
@@ -93,6 +97,7 @@ private:
 
     // What to return to when the tab is shown again
     std::optional<size_t> activeLayer = std::nullopt;
+    size_t currentFrame = 0;
     std::optional<PaintCanvas::ViewState> view = std::nullopt;
   };
 
@@ -111,12 +116,35 @@ private:
   // Says why the texture can't be saved, or empty if it can be
   QString m_saveError;
 
-  // The layer on which strokes are drawn, and its image to find it again after a change
+  // The layer and the frame on which strokes are drawn, and their image to find them
+  // again after a change
   size_t m_activeLayer = 0;
+  size_t m_currentFrame = 0;
   const paint::PaintImage* m_activeImage = nullptr;
 
-  // Whether the last undo step is a change of the opacity that can be replaced
-  bool m_canReplaceOpacity = false;
+  /** Where the animation is while it plays. */
+  struct Playback
+  {
+    double frame = 0.0;
+    double scrollX = 0.0;
+    double scrollY = 0.0;
+  };
+  std::optional<Playback> m_playback;
+  QTimer* m_playbackTimer = nullptr;
+  QElapsedTimer m_playbackClock;
+
+  // Says why the texture can't be animated, or empty if it can be
+  QString m_animationError;
+
+  /** A kind of change that is one undo step while the user is still making it. */
+  enum class ReplaceableStep
+  {
+    Opacity,
+    Animation,
+  };
+
+  // What the last undo step is, if it can be replaced
+  std::optional<ReplaceableStep> m_replaceableStep;
 
   QColor m_color = Qt::white;
 
@@ -148,6 +176,7 @@ private:
   ElidedLabel* m_nameLabel = nullptr;
   QToolButton* m_forkButton = nullptr;
   QToolButton* m_layersButton = nullptr;
+  QToolButton* m_animateButton = nullptr;
   PaintToolBar* m_toolBar = nullptr;
   PaintToolOptions* m_toolOptions = nullptr;
   ColorButton* m_colorButton = nullptr;
@@ -156,6 +185,8 @@ private:
   SlidePanel* m_newTexturePanel = nullptr;
   PaintLayerPanel* m_layerPanel = nullptr;
   SlidePanel* m_layerSlidePanel = nullptr;
+  AnimationPanel* m_animationPanel = nullptr;
+  SlidePanel* m_animationSlidePanel = nullptr;
   PaintCanvas* m_canvas = nullptr;
   ImportPreview* m_importPreview = nullptr;
   QWidget* m_dropHint = nullptr;
@@ -208,6 +239,16 @@ public:
   size_t activeLayer() const;
   void setActiveLayer(size_t layer);
 
+  /** The index of the frame that is edited, which is 0 unless the texture is animated. */
+  size_t currentFrame() const;
+
+  /** Also stops the animation. */
+  void setCurrentFrame(size_t frame);
+
+  /** Whether the animation plays, here and in the map views. */
+  bool isPlaying() const;
+  void setPlaying(bool playing);
+
   /** The selected pixels, or an empty rectangle. */
   paint::PaintRect selection() const;
   void selectAll();
@@ -242,6 +283,7 @@ signals:
 
 protected:
   void showEvent(QShowEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dragLeaveEvent(QDragLeaveEvent* event) override;
@@ -282,8 +324,21 @@ private:
   void updatePalette();
   void updatePaletteSelection();
 
+  /** Finds the active layer and the current frame again after a change. */
+  void findActiveImage();
   void updateLayers();
   void updateLayerPanelOpen();
+
+  /** Shows the current frame, or what is visible at this point of the animation. */
+  void showFrame();
+  void continuePlaying();
+  void updateAnimation();
+  void updateAnimationPanelOpen();
+  void toggleAnimationPanel();
+  void askToTurnOnAnimations();
+  void animatedTexturesPreferenceDidChange();
+  void setAnimation(const paint::AnimationSettings& settings, bool replacesPrevious);
+  bool handleFrameKey(QKeyEvent* event);
   void editLayers(const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
   void addLayer();
   void removeLayer(size_t layer);
