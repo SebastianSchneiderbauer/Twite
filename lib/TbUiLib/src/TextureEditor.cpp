@@ -765,8 +765,24 @@ void TextureEditor::createGui()
   m_forkButton->setAutoRaise(true);
   m_forkButton->setFocusPolicy(Qt::NoFocus);
   m_forkMenu = new QMenu{this};
-  m_forkButton->setMenu(m_forkMenu);
-  m_forkButton->setPopupMode(QToolButton::MenuButtonPopup);
+
+  // A button of its own, because the arrow inside of a button is cut off on macOS
+  auto* forkMenuButton = new QToolButton{};
+  forkMenuButton->setObjectName("TextureEditor_ForkMenu");
+  forkMenuButton->setText(QString{QChar{0x25BE}});
+  forkMenuButton->setToolTip(tr("Choose what is copied, and which faces get the copy"));
+  forkMenuButton->setAccessibleName(tr("Fork options"));
+  forkMenuButton->setAutoRaise(true);
+  forkMenuButton->setFocusPolicy(Qt::NoFocus);
+  forkMenuButton->setMenu(m_forkMenu);
+  forkMenuButton->setPopupMode(QToolButton::InstantPopup);
+  forkMenuButton->setStyleSheet("QToolButton::menu-indicator { image: none; }");
+
+  auto* forkLayout = new QHBoxLayout{};
+  forkLayout->setContentsMargins(0, 0, 0, 0);
+  forkLayout->setSpacing(1);
+  forkLayout->addWidget(m_forkButton);
+  forkLayout->addWidget(forkMenuButton);
   connect(m_forkMenu, &QMenu::aboutToShow, this, &TextureEditor::updateForkMenu);
 
   m_layersButton = new QToolButton{};
@@ -918,7 +934,7 @@ void TextureEditor::createGui()
     LayoutConstants::MediumVMargin);
   headerLayout->setSpacing(LayoutConstants::WideHMargin);
   headerLayout->addWidget(m_nameLabel, 1);
-  headerLayout->addWidget(m_forkButton);
+  headerLayout->addLayout(forkLayout);
   headerLayout->addWidget(m_layersButton);
   headerLayout->addWidget(m_animateButton);
   headerLayout->addWidget(m_zoomButton);
