@@ -19,6 +19,7 @@
 
 #include "ui/PaintToolOptions.h"
 
+#include <QButtonGroup>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -31,9 +32,11 @@
 
 #include "ui/BitmapButton.h"
 #include "ui/CrossFade.h"
+#include "ui/PaintToggleButton.h"
 #include "ui/ViewConstants.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace tb::ui
@@ -69,13 +72,30 @@ int sizeIndex(const int size)
 
 bool hasBrush(const PaintTool tool)
 {
-  return tool == PaintTool::Pencil || tool == PaintTool::Line
-         || tool == PaintTool::Eraser;
+  return tool == PaintTool::Pencil || tool == PaintTool::Line || tool == PaintTool::Eraser
+         || tool == PaintTool::Noise || tool == PaintTool::Shade
+         || tool == PaintTool::Blur;
 }
 
-bool hasOpacity(const PaintTool tool)
+bool hasBrushPage(const PaintTool tool)
 {
-  return hasBrush(tool) || tool == PaintTool::Rectangle;
+  return hasBrush(tool) || tool == PaintTool::Rectangle || tool == PaintTool::Ellipse;
+}
+
+/** What the second slider changes, or an empty text if the tool doesn't have it. */
+QString amountName(const PaintTool tool)
+{
+  return tool == PaintTool::Noise   ? PaintToolOptions::tr("Density")
+         : tool == PaintTool::Blur  ? PaintToolOptions::tr("Strength")
+         : tool == PaintTool::Shade ? QString{}
+                                    : PaintToolOptions::tr("Opacity");
+}
+
+QString amountToolTip(const PaintTool tool)
+{
+  return tool == PaintTool::Noise  ? PaintToolOptions::tr("How many of the pixels change")
+         : tool == PaintTool::Blur ? PaintToolOptions::tr("Strength of the blur")
+                                   : PaintToolOptions::tr("Opacity of the brush");
 }
 
 QHBoxLayout* createRowLayout()
@@ -114,6 +134,7 @@ PaintToolOptions::PaintToolOptions(QWidget* parent)
 {
   createGui();
   updateBrushControls();
+  updateVisibleControls();
 }
 
 void PaintToolOptions::setTool(const PaintTool tool)
@@ -124,9 +145,9 @@ void PaintToolOptions::setTool(const PaintTool tool)
   }
 
   const auto changesBrush =
-    hasOpacity(tool) && hasOpacity(m_tool)
-    && (brush(tool) != brush(m_tool) || hasBrush(tool) != hasBrush(m_tool));
-  auto* page = hasOpacity(tool)            ? m_brushPage
+    hasBrushPage(tool) && hasBrushPage(m_tool)
+    && (brush(tool) != brush(m_tool) || hasBrush(tool) != hasBrush(m_tool) || amountName(tool) != amountName(m_tool));
+  auto* page = hasBrushPage(tool)          ? m_brushPage
                : tool == PaintTool::Select ? m_selectionPage
                                            : m_emptyPage;
   if (page != m_pages->currentWidget() || changesBrush)
@@ -142,14 +163,45 @@ void PaintToolOptions::setTool(const PaintTool tool)
 
 paint::Brush PaintToolOptions::brush(const PaintTool tool) const
 {
-  return tool == PaintTool::Eraser ? m_eraser : m_pencil;
+  return brushOf(tool);
 }
 
 void PaintToolOptions::setBrush(const PaintTool tool, const paint::Brush& brush)
 {
-  (tool == PaintTool::Eraser ? m_eraser : m_pencil) = paint::Brush{
+  brushOf(tool) = paint::Brush{
     std::clamp(brush.size, 1, paint::Brush::MaxSize), std::clamp(brush.opacity, 1, 100)};
   updateBrushControls();
+}
+
+int PaintToolOptions::noiseDensity() const
+{
+  return m_noiseDensity;
+}
+
+void PaintToolOptions::setNoiseDensity(const int density)
+{
+  m_noiseDensity = std::clamp(density, 1, 100);
+  updateBrushControls();
+}
+
+bool PaintToolOptions::noiseVaries() const
+{
+  return m_varyButton->isChecked();
+}
+
+void PaintToolOptions::setNoiseVaries(const bool varies)
+{
+  m_varyButton->setChecked(varies);
+}
+
+bool PaintToolOptions::shadesLighter() const
+{
+  return m_lighterButton->isChecked();
+}
+
+void PaintToolOptions::setShadesLighter(const bool lighter)
+{
+  (lighter ? m_lighterButton : m_darkerButton)->setChecked(true);
 }
 
 void PaintToolOptions::changeSize(const int steps)
@@ -157,7 +209,7 @@ void PaintToolOptions::changeSize(const int steps)
   if (hasBrush(m_tool) && steps != 0)
   {
     const auto& sizes = brushSizes();
-    const auto size = currentBrush().size;
+    const auto size = brushOf(m_tool).size;
     auto index = sizeIndex(size) + steps;
     if (steps < 0 && sizes[size_t(sizeIndex(size))] < size)
     {
@@ -168,7 +220,7 @@ void PaintToolOptions::changeSize(const int steps)
     const auto newSize = sizes[size_t(std::clamp(index, 0, int(sizes.size()) - 1))];
     if (newSize != size)
     {
-      currentBrush().size = newSize;
+      brushOf(m_tool).size = newSize;
       updateBrushControls();
       emit brushChanged();
     }
@@ -219,15 +271,42 @@ void PaintToolOptions::createGui()
   m_sizeLabel = createValueLabel(tr("%1 px").arg(paint::Brush::MaxSize));
 
   m_opacitySlider = createSlider("PaintToolOptions_Opacity", tr("Opacity"));
-  m_opacitySlider->setToolTip(tr("Opacity of the brush"));
   m_opacitySlider->setRange(1, 100);
   m_opacitySlider->setPageStep(10);
   m_opacityLabel = createValueLabel(tr("%1%").arg(100));
 
   m_sizeText = new QLabel{tr("Size")};
-  m_opacityText = new QLabel{tr("Opacity")};
+  m_opacityText = new QLabel{};
   m_sizeText->hide();
   m_opacityText->hide();
+
+  const auto createToggle =
+    [&](const char* objectName, const char* iconName, const QString& toolTip) {
+      auto* button = new PaintToggleButton{iconName, toolTip};
+      button->setObjectName(objectName);
+      connect(button, &QToolButton::clicked, this, &PaintToolOptions::finished);
+      return button;
+    };
+  m_varyButton = createToggle(
+    "PaintToolOptions_Vary",
+    "PaintVary.svg",
+    tr("Also use the next lighter and darker shade"));
+  m_lighterButton = createToggle(
+    "PaintToolOptions_Lighter",
+    "PaintLighter.svg",
+    tr("Make pixels lighter (H to switch)"));
+  m_darkerButton = createToggle(
+    "PaintToolOptions_Darker", "PaintDarker.svg", tr("Make pixels darker (H to switch)"));
+
+  auto* directions = new QButtonGroup{this};
+  directions->addButton(m_lighterButton);
+  directions->addButton(m_darkerButton);
+  m_darkerButton->setChecked(true);
+
+  auto* directionLayout = new QHBoxLayout{};
+  directionLayout->setSpacing(0);
+  directionLayout->addWidget(m_lighterButton);
+  directionLayout->addWidget(m_darkerButton);
 
   auto* brushLayout = createRowLayout();
   brushLayout->addWidget(m_sizeText);
@@ -236,6 +315,8 @@ void PaintToolOptions::createGui()
   brushLayout->addWidget(m_opacityText);
   brushLayout->addWidget(m_opacitySlider, 1);
   brushLayout->addWidget(m_opacityLabel);
+  brushLayout->addWidget(m_varyButton);
+  brushLayout->addLayout(directionLayout);
   // Takes what is left once the sliders have their full width
   brushLayout->addStretch(0);
 
@@ -314,12 +395,12 @@ void PaintToolOptions::createGui()
   setLayout(m_pages);
 
   connect(m_sizeSlider, &QSlider::valueChanged, this, [this](const int value) {
-    currentBrush().size = brushSizes()[size_t(value)];
+    brushOf(m_tool).size = brushSizes()[size_t(value)];
     updateBrushControls();
     emit brushChanged();
   });
   connect(m_opacitySlider, &QSlider::valueChanged, this, [this](const int value) {
-    currentBrush().opacity = value;
+    currentAmount() = value;
     updateBrushControls();
     emit brushChanged();
   });
@@ -329,30 +410,62 @@ void PaintToolOptions::createGui()
   }
 }
 
-paint::Brush& PaintToolOptions::currentBrush()
+const paint::Brush& PaintToolOptions::brushOf(const PaintTool tool) const
 {
-  return m_tool == PaintTool::Eraser ? m_eraser : m_pencil;
+  switch (tool)
+  {
+  case PaintTool::Eraser:
+    return m_eraser;
+  case PaintTool::Noise:
+    return m_noise;
+  case PaintTool::Shade:
+    return m_shade;
+  case PaintTool::Blur:
+    return m_blur;
+  default:
+    return m_pencil;
+  }
+}
+
+paint::Brush& PaintToolOptions::brushOf(const PaintTool tool)
+{
+  return const_cast<paint::Brush&>(std::as_const(*this).brushOf(tool));
+}
+
+int& PaintToolOptions::currentAmount()
+{
+  return m_tool == PaintTool::Noise ? m_noiseDensity : brushOf(m_tool).opacity;
 }
 
 void PaintToolOptions::updateVisibleControls()
 {
   const auto showTexts = width() >= MinWidthWithBrushTexts;
-  const auto showSize = hasBrush(m_tool) || !hasOpacity(m_tool);
+  const auto showSize = hasBrush(m_tool) || !hasBrushPage(m_tool);
+  const auto showAmount = !amountName(m_tool).isEmpty();
   m_sizeText->setVisible(showTexts && showSize);
   m_sizeSlider->setVisible(showSize);
   m_sizeLabel->setVisible(showSize);
-  m_opacityText->setVisible(showTexts);
+  m_opacityText->setVisible(showTexts && showAmount);
+  m_opacitySlider->setVisible(showAmount);
+  m_opacityLabel->setVisible(showAmount);
+  m_varyButton->setVisible(m_tool == PaintTool::Noise);
+  m_lighterButton->setVisible(m_tool == PaintTool::Shade);
+  m_darkerButton->setVisible(m_tool == PaintTool::Shade);
 }
 
 void PaintToolOptions::updateBrushControls()
 {
-  const auto& brush = currentBrush();
+  const auto size = brushOf(m_tool).size;
+  const auto amount = currentAmount();
   const auto sizeBlocker = QSignalBlocker{m_sizeSlider};
   const auto opacityBlocker = QSignalBlocker{m_opacitySlider};
-  m_sizeSlider->setValue(sizeIndex(brush.size));
-  m_sizeLabel->setText(tr("%1 px").arg(brush.size));
-  m_opacitySlider->setValue(brush.opacity);
-  m_opacityLabel->setText(tr("%1%").arg(brush.opacity));
+  m_sizeSlider->setValue(sizeIndex(size));
+  m_sizeLabel->setText(tr("%1 px").arg(size));
+  m_opacitySlider->setValue(amount);
+  m_opacitySlider->setAccessibleName(amountName(m_tool));
+  m_opacitySlider->setToolTip(amountToolTip(m_tool));
+  m_opacityText->setText(amountName(m_tool));
+  m_opacityLabel->setText(tr("%1%").arg(amount));
 }
 
 } // namespace tb::ui

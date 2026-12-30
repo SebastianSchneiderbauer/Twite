@@ -59,6 +59,7 @@
 #include "ui/AppController.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
+#include "ui/ColorRampPanel.h"
 #include "ui/ColorTable.h"
 #include "ui/ElidedLabel.h"
 #include "ui/ImportPreview.h"
@@ -84,6 +85,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -1999,6 +2001,161 @@ TEST_CASE("TextureEditor")
         }
       }
 
+      SECTION("ellipse, noise, shades and blur")
+      {
+        // The texture has 8 x 4 pixels
+        const auto count = [&](const RgbaB& color) {
+          auto result = 0;
+          for (auto y = 0; y < 4; ++y)
+          {
+            for (auto x = 0; x < 8; ++x)
+            {
+              result += pixel(paintDocument, x, y) == color;
+            }
+          }
+          return result;
+        };
+        const auto undoAll = [&]() {
+          while (editor.canUndo())
+          {
+            editor.undo();
+          }
+        };
+        undoAll();
+        REQUIRE(count(Blue) == 32);
+        editor.setColor(QColor{255, 0, 0});
+        auto* options = editor.findChild<PaintToolOptions*>();
+
+        SECTION("ellipse")
+        {
+          QTest::keyClick(&canvas, Qt::Key_O);
+          CHECK(editor.tool() == PaintTool::Ellipse);
+          drag(canvas, positionOf(canvas, 0, 0), positionOf(canvas, 7, 3));
+          CHECK(pixel(paintDocument, 0, 0) == Blue);
+          CHECK(pixel(paintDocument, 3, 0) == Red);
+          CHECK(pixel(paintDocument, 0, 1) == Red);
+          CHECK(pixel(paintDocument, 3, 1) == Blue);
+          editor.undo();
+          CHECK(count(Blue) == 32);
+
+          QTest::keyClick(&canvas, Qt::Key_O);
+          drag(canvas, positionOf(canvas, 0, 0), positionOf(canvas, 7, 3));
+          CHECK(pixel(paintDocument, 0, 0) == Blue);
+          CHECK(pixel(paintDocument, 3, 1) == Red);
+        }
+
+        SECTION("noise")
+        {
+          QTest::keyClick(&canvas, Qt::Key_D);
+          CHECK(editor.tool() == PaintTool::Noise);
+          options->setBrush(PaintTool::Noise, {32, 100});
+          options->setNoiseDensity(50);
+          drag(canvas, from, from);
+          CHECK(count(Red) > 0);
+          CHECK(count(Blue) > 0);
+          CHECK(count(Red) + count(Blue) == 32);
+          editor.undo();
+          CHECK(count(Blue) == 32);
+
+          options->setNoiseDensity(100);
+          options->setNoiseVaries(true);
+          drag(canvas, from, from);
+          CHECK(count(Blue) == 0);
+          CHECK(count(Red) < 32);
+        }
+
+        SECTION("shades")
+        {
+          QTest::keyClick(&canvas, Qt::Key_H);
+          CHECK(editor.tool() == PaintTool::Shade);
+          options->setBrush(PaintTool::Shade, {1, 100});
+          const auto shade = [&](const Qt::KeyboardModifiers modifiers) {
+            QTest::mousePress(&canvas, Qt::LeftButton, modifiers, from);
+            QTest::mouseRelease(&canvas, Qt::LeftButton, modifiers, from);
+          };
+
+          // Blue isn't in the ramp
+          shade({});
+          CHECK(count(Blue) == 31);
+          const auto darker = pixel(paintDocument, 1, 1);
+          CHECK(darker.get<ColorChannel::b>() < 255);
+          editor.undo();
+
+          auto* panel = editor.findChild<ColorRampPanel*>();
+          REQUIRE(panel != nullptr);
+          panel->setSettings({RgbaB{0, 0, 80, 255}, Blue, 2, 0});
+          shade({});
+          CHECK(pixel(paintDocument, 1, 1) == RgbaB{0, 0, 80, 255});
+          shade(Qt::ShiftModifier);
+          CHECK(pixel(paintDocument, 1, 1) == Blue);
+
+          QTest::keyClick(&canvas, Qt::Key_H);
+          CHECK(options->shadesLighter());
+        }
+
+        SECTION("blur")
+        {
+          drag(canvas, from, from);
+          REQUIRE(pixel(paintDocument, 1, 1) == Red);
+          QTest::keyClick(&canvas, Qt::Key_U);
+          CHECK(editor.tool() == PaintTool::Blur);
+          options->setBrush(PaintTool::Blur, {1, 100});
+          drag(canvas, from, from);
+          CHECK(pixel(paintDocument, 1, 1) != Red);
+          CHECK(pixel(paintDocument, 1, 1) != Blue);
+          CHECK(count(Blue) == 31);
+        }
+
+        SECTION("ramp")
+        {
+          auto* button = editor.findChild<QToolButton*>("TextureEditor_Ramp");
+          auto* panel = editor.findChild<ColorRampPanel*>();
+          auto* colorTable = editor.findChild<ColorTable*>("TextureEditor_Palette");
+          REQUIRE(button != nullptr);
+          REQUIRE(panel != nullptr);
+          REQUIRE(colorTable != nullptr);
+
+          // It starts with shades of the current colour
+          QTest::keyClick(&canvas, Qt::Key_C);
+          CHECK(button->isChecked());
+          const auto [dark, light] = paint::suggestRampEnds(Red);
+          CHECK(panel->settings().from == dark);
+          CHECK(panel->settings().to == light);
+
+          panel->setSettings({RgbaB{1, 2, 3, 255}, RgbaB{200, 210, 220, 255}, 4, 0});
+          emit panel->colorClicked(QColor{1, 2, 3});
+          CHECK(editor.color() == QColor{1, 2, 3});
+
+          // The palette has blue and red
+          panel->findChild<QPushButton*>("ColorRampPanel_Add")->click();
+          QTest::mouseClick(colorTable, Qt::LeftButton, {}, {5 + 5 * 16, 5});
+          CHECK(editor.color() == QColor{200, 210, 220});
+        }
+
+        SECTION("are remembered")
+        {
+          options->setBrush(PaintTool::Noise, {9, 100});
+          options->setBrush(PaintTool::Shade, {3, 100});
+          options->setBrush(PaintTool::Blur, {5, 40});
+          options->setNoiseDensity(77);
+          options->setNoiseVaries(true);
+          options->setShadesLighter(true);
+          const auto ramp = paint::RampSettings{Red, Blue, 7, -12};
+          editor.findChild<ColorRampPanel*>()->setSettings(ramp);
+
+          auto otherEditor = TextureEditor{*document, session};
+          CHECK(otherEditor.restoreState(editor.saveState()));
+          const auto* otherOptions = otherEditor.findChild<PaintToolOptions*>();
+          CHECK(otherOptions->brush(PaintTool::Noise) == paint::Brush{9, 100});
+          CHECK(otherOptions->brush(PaintTool::Shade) == paint::Brush{3, 100});
+          CHECK(otherOptions->brush(PaintTool::Blur) == paint::Brush{5, 40});
+          CHECK(otherOptions->noiseDensity() == 77);
+          CHECK(otherOptions->noiseVaries());
+          CHECK(otherOptions->shadesLighter());
+          CHECK(otherEditor.findChild<ColorRampPanel*>()->settings() == ramp);
+        }
+      }
+
       SECTION("tiles and mirrored strokes")
       {
         auto* tilesButton = editor.findChild<QToolButton*>("TextureEditor_Tiles");
@@ -2105,7 +2262,7 @@ TEST_CASE("TextureEditor")
       {
         const auto buttons =
           editor.findChild<PaintToolBar*>()->findChildren<QToolButton*>();
-        REQUIRE(buttons.size() == 7);
+        REQUIRE(buttons.size() == 11);
 
         buttons[1]->click();
         CHECK(editor.tool() == PaintTool::Eraser);
@@ -2120,16 +2277,19 @@ TEST_CASE("TextureEditor")
         CHECK(buttons[1]->isChecked());
         CHECK(!buttons[long(PaintTool::Eyedropper)]->isChecked());
 
-        // Choosing the rectangle again fills it
+        // Choosing a shape again fills it
         const auto* toolBar = editor.findChild<PaintToolBar*>();
-        auto* rectangleButton = buttons[long(PaintTool::Rectangle)];
-        QTest::mouseClick(rectangleButton, Qt::LeftButton);
-        CHECK(editor.tool() == PaintTool::Rectangle);
-        CHECK(!toolBar->rectangleFilled());
-        QTest::mouseClick(rectangleButton, Qt::LeftButton);
-        CHECK(toolBar->rectangleFilled());
-        QTest::mouseClick(rectangleButton, Qt::LeftButton);
-        CHECK(!toolBar->rectangleFilled());
+        for (const auto shape : {PaintTool::Rectangle, PaintTool::Ellipse})
+        {
+          auto* shapeButton = buttons[long(shape)];
+          QTest::mouseClick(shapeButton, Qt::LeftButton);
+          CHECK(editor.tool() == shape);
+          CHECK(!toolBar->shapeFilled(shape));
+          QTest::mouseClick(shapeButton, Qt::LeftButton);
+          CHECK(toolBar->shapeFilled(shape));
+          QTest::mouseClick(shapeButton, Qt::LeftButton);
+          CHECK(!toolBar->shapeFilled(shape));
+        }
       }
 
       SECTION("keys don't change the tool during a stroke")
@@ -2268,8 +2428,15 @@ TEST_CASE("TextureEditor")
       REQUIRE(editor->materialName() == "wall_fork");
 
       auto dialogs = 0;
-      const auto acceptName = [&]() {
-        if (auto* dialog = editor->findChild<TextureNameDialog*>())
+      auto attempts = 0;
+      const std::function<void()> acceptName = [&]() {
+        auto* dialog = editor->findChild<TextureNameDialog*>();
+        if (!dialog && ++attempts < 500)
+        {
+          // The message box can still be closing
+          QTimer::singleShot(10, &window, acceptName);
+        }
+        else if (dialog)
         {
           ++dialogs;
           CHECK(dialog->materialName() == "wall_fork");

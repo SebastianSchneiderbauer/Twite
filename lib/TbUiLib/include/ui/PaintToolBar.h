@@ -34,8 +34,12 @@ enum class PaintTool
 {
   Pencil,
   Eraser,
+  Noise,
+  Shade,
+  Blur,
   Line,
   Rectangle,
+  Ellipse,
   Fill,
   Select,
   Eyedropper,
@@ -49,6 +53,7 @@ private:
   PaintTool m_tool = PaintTool::Pencil;
 
   bool m_rectangleFilled = false;
+  bool m_ellipseFilled = false;
 
   // In the order of the tools
   std::vector<QToolButton*> m_buttons;
@@ -65,9 +70,9 @@ public:
   PaintTool tool() const;
   void setTool(PaintTool tool);
 
-  /** Whether the rectangle tool fills the rectangle. */
-  bool rectangleFilled() const;
-  void setRectangleFilled(bool filled);
+  /** Whether the given tool, a rectangle or an ellipse, fills its shape. */
+  bool shapeFilled(PaintTool tool) const;
+  void setShapeFilled(PaintTool tool, bool filled);
 
 signals:
   /** Emitted if the user chooses a tool, but not by setTool. */

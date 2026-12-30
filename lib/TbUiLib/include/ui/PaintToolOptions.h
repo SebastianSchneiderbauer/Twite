@@ -41,9 +41,15 @@ class PaintToolOptions : public QWidget
 private:
   PaintTool m_tool = PaintTool::Pencil;
 
-  // Lines use the brush of the pencil, and rectangles use its opacity
+  // Lines use the brush of the pencil, and shapes use its opacity
   paint::Brush m_pencil;
   paint::Brush m_eraser;
+  paint::Brush m_noise = {12, 100};
+  paint::Brush m_shade = {4, 100};
+  paint::Brush m_blur = {8, 100};
+
+  // The share of pixels that the noise changes, in percent
+  int m_noiseDensity = 20;
 
   QStackedLayout* m_pages = nullptr;
   QWidget* m_brushPage = nullptr;
@@ -54,13 +60,16 @@ private:
   QLabel* m_sizeLabel = nullptr;
   QSlider* m_opacitySlider = nullptr;
   QLabel* m_opacityLabel = nullptr;
+  QToolButton* m_varyButton = nullptr;
+  QToolButton* m_lighterButton = nullptr;
+  QToolButton* m_darkerButton = nullptr;
 
   // Rotate and flip the selection
   QWidget* m_selectionButtons = nullptr;
 
   // Hidden if there isn't enough space
   QWidget* m_sizeText = nullptr;
-  QWidget* m_opacityText = nullptr;
+  QLabel* m_opacityText = nullptr;
   QWidget* m_selectionHint = nullptr;
 
 public:
@@ -73,6 +82,18 @@ public:
 
   /** Values that are out of range are clamped. Doesn't emit brushChanged. */
   void setBrush(PaintTool tool, const paint::Brush& brush);
+
+  /** In percent. Values that are out of range are clamped. */
+  int noiseDensity() const;
+  void setNoiseDensity(int density);
+
+  /** Whether the noise also uses the next lighter and darker shade. */
+  bool noiseVaries() const;
+  void setNoiseVaries(bool varies);
+
+  /** Whether shading makes pixels lighter, and not darker. */
+  bool shadesLighter() const;
+  void setShadesLighter(bool lighter);
 
   /** Makes the current tool's brush larger or smaller, faster if it's large already. */
   void changeSize(int steps);
@@ -94,7 +115,11 @@ protected:
 
 private:
   void createGui();
-  paint::Brush& currentBrush();
+  const paint::Brush& brushOf(PaintTool tool) const;
+  paint::Brush& brushOf(PaintTool tool);
+
+  /** What the second slider changes. */
+  int& currentAmount();
   void updateBrushControls();
   void updateVisibleControls();
 };

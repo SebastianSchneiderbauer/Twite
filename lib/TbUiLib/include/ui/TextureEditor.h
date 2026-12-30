@@ -43,6 +43,7 @@
 class QLabel;
 class QMenu;
 class QPoint;
+class QScrollArea;
 class QStackedLayout;
 class QTimer;
 class QToolButton;
@@ -62,6 +63,7 @@ namespace tb::ui
 {
 class AnimationPanel;
 class ColorButton;
+class ColorRampPanel;
 class ColorTable;
 class MapDocument;
 class ElidedLabel;
@@ -207,6 +209,10 @@ private:
   QWidget* m_messagePanel = nullptr;
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
+  QScrollArea* m_palettePanel = nullptr;
+  QToolButton* m_rampButton = nullptr;
+  ColorRampPanel* m_rampPanel = nullptr;
+  SlidePanel* m_rampSlidePanel = nullptr;
   QToolButton* m_pixelPerfectButton = nullptr;
   QToolButton* m_tilesButton = nullptr;
   QToolButton* m_mirrorXButton = nullptr;
@@ -355,6 +361,7 @@ private:
   void updateZoom();
   void updatePalette();
   void updatePaletteSelection();
+  void addToPalette(const std::vector<QColor>& colors);
 
   /** Finds the active layer and the current frame again after a change. */
   void findActiveImage();
@@ -427,6 +434,10 @@ private:
 
   paint::StrokeOptions strokeOptions() const;
   RgbaB strokeColor() const;
+
+  /** The current colour, and the shades next to it if the user wants to use them. */
+  std::vector<RgbaB> noiseColors() const;
+  paint::FreehandStroke createFreehandStroke() const;
   bool pickColor(const QPoint& pixel);
 };
 

@@ -35,7 +35,9 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedLayout>
 #include <QTimer>
 #include <QToolButton>
@@ -54,11 +56,14 @@
 #include "mdl/Map_ReplaceMaterial.h"
 #include "mdl/MaterialManager.h"
 #include "mdl/SelectionChange.h"
+#include "paint/BrushEffects.h"
+#include "paint/ColorRamp.h"
 #include "paint/PaintDocument.h"
 #include "paint/PaintPalette.h"
 #include "prefs/Preferences.h"
 #include "ui/AnimationPanel.h"
 #include "ui/ColorButton.h"
+#include "ui/ColorRampPanel.h"
 #include "ui/ColorTable.h"
 #include "ui/CopiedPixels.h"
 #include "ui/CrossFade.h"
@@ -564,6 +569,15 @@ QByteArray TextureEditor::saveState() const
     stream << qint32(brush.size) << qint32(brush.opacity);
   }
   stream << m_animateButton->isChecked();
+  for (const auto tool : {PaintTool::Noise, PaintTool::Shade, PaintTool::Blur})
+  {
+    const auto brush = m_toolOptions->brush(tool);
+    stream << qint32(brush.size) << qint32(brush.opacity);
+  }
+  const auto& ramp = m_rampPanel->settings();
+  stream << qint32(m_toolOptions->noiseDensity()) << m_toolOptions->noiseVaries()
+         << m_toolOptions->shadesLighter() << toQColor(ramp.from) << toQColor(ramp.to)
+         << qint32(ramp.count) << qint32(ramp.hueShift);
   return result;
 }
 
@@ -606,6 +620,34 @@ bool TextureEditor::restoreState(const QByteArray& state)
     m_animateButton->setChecked(
       animationVisible && stream.status() == QDataStream::Ok
       && pref(Preferences::AnimatedTextures));
+
+    for (const auto tool : {PaintTool::Noise, PaintTool::Shade, PaintTool::Blur})
+    {
+      auto size = qint32(0);
+      auto opacity = qint32(0);
+      stream >> size >> opacity;
+      if (stream.status() == QDataStream::Ok)
+      {
+        m_toolOptions->setBrush(tool, {size, opacity});
+      }
+    }
+    auto noiseDensity = qint32(0);
+    auto noiseVaries = false;
+    auto shadesLighter = false;
+    auto rampFrom = QColor{};
+    auto rampTo = QColor{};
+    auto rampCount = qint32(0);
+    auto rampHueShift = qint32(0);
+    stream >> noiseDensity >> noiseVaries >> shadesLighter >> rampFrom >> rampTo
+      >> rampCount >> rampHueShift;
+    if (stream.status() == QDataStream::Ok)
+    {
+      m_toolOptions->setNoiseDensity(noiseDensity);
+      m_toolOptions->setNoiseVaries(noiseVaries);
+      m_toolOptions->setShadesLighter(shadesLighter);
+      m_rampPanel->setSettings(
+        {toRgba(rampFrom), toRgba(rampTo), rampCount, rampHueShift});
+    }
     updateBrushPreview();
     return true;
   }
@@ -664,16 +706,36 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
     case Qt::Key_G:
       setTool(PaintTool::Fill);
       return;
+    case Qt::Key_D:
+      setTool(PaintTool::Noise);
+      return;
+    case Qt::Key_H:
+      if (tool() == PaintTool::Shade)
+      {
+        m_toolOptions->setShadesLighter(!m_toolOptions->shadesLighter());
+      }
+      setTool(PaintTool::Shade);
+      return;
+    case Qt::Key_U:
+      setTool(PaintTool::Blur);
+      return;
+    case Qt::Key_C:
+      m_rampButton->toggle();
+      return;
     case Qt::Key_N:
       setTool(PaintTool::Line);
       return;
     case Qt::Key_R:
-      if (tool() == PaintTool::Rectangle)
+    case Qt::Key_O: {
+      const auto shape =
+        event->key() == Qt::Key_O ? PaintTool::Ellipse : PaintTool::Rectangle;
+      if (tool() == shape)
       {
-        m_toolBar->setRectangleFilled(!m_toolBar->rectangleFilled());
+        m_toolBar->setShapeFilled(shape, !m_toolBar->shapeFilled(shape));
       }
-      setTool(PaintTool::Rectangle);
+      setTool(shape);
       return;
+    }
     case Qt::Key_S:
       setTool(PaintTool::Select);
       return;
@@ -868,13 +930,13 @@ void TextureEditor::createGui()
   m_colorTable->setObjectName("TextureEditor_Palette");
 
   // The height is fixed so that the canvas doesn't move when a colour is added
-  auto* palettePanel = new QScrollArea{};
-  palettePanel->setWidget(m_colorTable);
-  palettePanel->setWidgetResizable(true);
-  palettePanel->setFrameShape(QFrame::NoFrame);
-  palettePanel->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  palettePanel->setFocusPolicy(Qt::NoFocus);
-  palettePanel->setFixedHeight(PaletteHeight);
+  m_palettePanel = new QScrollArea{};
+  m_palettePanel->setWidget(m_colorTable);
+  m_palettePanel->setWidgetResizable(true);
+  m_palettePanel->setFrameShape(QFrame::NoFrame);
+  m_palettePanel->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  m_palettePanel->setFocusPolicy(Qt::NoFocus);
+  m_palettePanel->setFixedHeight(PaletteHeight);
 
   const auto createOptionButton =
     [](const char* objectName, const char* iconName, const QString& toolTip) {
@@ -900,28 +962,44 @@ void TextureEditor::createGui()
     "PaintMirrorY.svg",
     tr("Mirror strokes from top to bottom (Y)"));
 
-  auto* toolLayout = new QHBoxLayout{};
-  toolLayout->setContentsMargins(
-    LayoutConstants::MediumHMargin,
-    LayoutConstants::NarrowVMargin,
-    LayoutConstants::MediumHMargin,
-    LayoutConstants::NarrowVMargin);
-  toolLayout->setSpacing(0);
+  m_rampButton = createOptionButton(
+    "TextureEditor_Ramp", "PaintRamp.svg", tr("Make shades of a color (C)"));
+  m_rampPanel = new ColorRampPanel{};
+  m_rampSlidePanel = new SlidePanel{m_rampPanel};
+
+  const auto createToolLayout = []() {
+    auto* result = new QHBoxLayout{};
+    result->setContentsMargins(
+      LayoutConstants::MediumHMargin,
+      LayoutConstants::NarrowVMargin,
+      LayoutConstants::MediumHMargin,
+      LayoutConstants::NarrowVMargin);
+    result->setSpacing(0);
+    return result;
+  };
+  auto* toolLayout = createToolLayout();
   toolLayout->addWidget(m_toolBar);
-  toolLayout->addSpacing(LayoutConstants::WideHMargin);
-  toolLayout->addWidget(m_colorButton);
   toolLayout->addStretch(1);
-  toolLayout->addWidget(m_pixelPerfectButton);
-  toolLayout->addWidget(m_tilesButton);
-  toolLayout->addWidget(m_mirrorXButton);
-  toolLayout->addWidget(m_mirrorYButton);
+
+  // In a row of their own, so that the pane can stay narrow
+  auto* colorLayout = createToolLayout();
+  colorLayout->addWidget(m_colorButton);
+  colorLayout->addSpacing(LayoutConstants::MediumHMargin);
+  colorLayout->addWidget(m_rampButton);
+  colorLayout->addStretch(1);
+  colorLayout->addWidget(m_pixelPerfectButton);
+  colorLayout->addWidget(m_tilesButton);
+  colorLayout->addWidget(m_mirrorXButton);
+  colorLayout->addWidget(m_mirrorYButton);
 
   auto* footerLayout = new QVBoxLayout{};
   footerLayout->setContentsMargins(0, 0, 0, 0);
   footerLayout->setSpacing(0);
   footerLayout->addWidget(m_toolOptions);
   footerLayout->addLayout(toolLayout);
-  footerLayout->addWidget(palettePanel);
+  footerLayout->addLayout(colorLayout);
+  footerLayout->addWidget(m_rampSlidePanel);
+  footerLayout->addWidget(m_palettePanel);
 
   m_footer = new QWidget{};
   m_footer->setLayout(footerLayout);
@@ -1008,6 +1086,31 @@ void TextureEditor::createGui()
     setColor(color);
     m_canvas->setFocus();
   });
+  connect(m_rampButton, &QToolButton::toggled, this, [&](const bool checked) {
+    if (checked && m_rampPanel->settings() == paint::RampSettings{})
+    {
+      // The first time, the shades of the current colour are a good example
+      m_rampPanel->setMiddle(m_color);
+    }
+    m_rampSlidePanel->setOpen(checked);
+  });
+  connect(m_rampPanel, &ColorRampPanel::colorClicked, this, [&](const auto& color) {
+    setColor(color);
+    m_canvas->setFocus();
+  });
+  connect(m_rampPanel, &ColorRampPanel::middleRequested, this, [&]() {
+    m_rampPanel->setMiddle(m_color);
+    m_canvas->setFocus();
+  });
+  connect(m_rampPanel, &ColorRampPanel::addClicked, this, [&]() {
+    auto colors = std::vector<QColor>{};
+    for (const auto& color : paint::makeRamp(m_rampPanel->settings()))
+    {
+      colors.push_back(toQColor(color));
+    }
+    addToPalette(colors);
+    m_canvas->setFocus();
+  });
   connect(m_toolBar, &PaintToolBar::toolClicked, this, [&]() {
     setTool(m_toolBar->tool());
     // So that the shortcuts of the canvas work from now on
@@ -1049,7 +1152,11 @@ void TextureEditor::createGui()
     });
   }
   for (auto* button :
-       {m_pixelPerfectButton, m_tilesButton, m_mirrorXButton, m_mirrorYButton})
+       {m_rampButton,
+        m_pixelPerfectButton,
+        m_tilesButton,
+        m_mirrorXButton,
+        m_mirrorYButton})
   {
     // So that the shortcuts of the canvas work from now on
     connect(button, &QToolButton::clicked, this, [&]() { m_canvas->setFocus(); });
@@ -2108,6 +2215,29 @@ void TextureEditor::updatePaletteSelection()
   m_colorTable->setSelection({opaque(m_color)});
 }
 
+void TextureEditor::addToPalette(const std::vector<QColor>& colors)
+{
+  const auto count = m_colors.size();
+  for (const auto& color : colors)
+  {
+    if (!kdl::ranges::contains(m_colors, color))
+    {
+      m_colors.push_back(color);
+    }
+  }
+  if (m_colors.size() != count)
+  {
+    m_colorTable->setColors(m_colors);
+    updatePaletteSelection();
+
+    // Shows the new colours, once the table has its new height
+    QTimer::singleShot(0, this, [&]() {
+      auto* scrollBar = m_palettePanel->verticalScrollBar();
+      scrollBar->setValue(scrollBar->maximum());
+    });
+  }
+}
+
 bool TextureEditor::canDrawOnActiveLayer()
 {
   const auto& layer = paintDocument()->layers()[m_activeLayer];
@@ -2164,11 +2294,17 @@ bool TextureEditor::drawShape(const QPoint& pixel)
       return paint::drawTranslucent(
         image,
         strokeColor(),
-        m_toolOptions->brush(PaintTool::Rectangle).opacity,
+        m_toolOptions->brush(*m_strokeTool).opacity,
         [&](auto& target, const auto& color) {
-          return m_toolBar->rectangleFilled()
-                   ? target.fillRect(shape, color, strokeOptions())
-                   : target.drawRect(shape, color, strokeOptions());
+          const auto options = strokeOptions();
+          const auto filled = m_toolBar->shapeFilled(*m_strokeTool);
+          if (m_strokeTool == PaintTool::Ellipse)
+          {
+            return filled ? target.fillEllipse(shape, color, options)
+                          : target.drawEllipse(shape, color, options);
+          }
+          return filled ? target.fillRect(shape, color, options)
+                        : target.drawRect(shape, color, options);
         });
     });
   });
@@ -2246,6 +2382,13 @@ void TextureEditor::updateBrushPreview()
     auto color = tool == PaintTool::Eraser ? QColor{Qt::transparent} : m_color;
     color.setAlpha(color.alpha() * brush.opacity / 100);
     m_canvas->setBrushPreview(BrushPreview{brush.size, color});
+  }
+  else if (
+    tool == PaintTool::Noise || tool == PaintTool::Shade || tool == PaintTool::Blur)
+  {
+    // Only the outline, since the result depends on what is below
+    m_canvas->setBrushPreview(
+      BrushPreview{m_toolOptions->brush(tool).size, Qt::transparent});
   }
   else
   {
@@ -2456,15 +2599,15 @@ void TextureEditor::startStroke(const QPoint& pixel)
   {
   case PaintTool::Pencil:
   case PaintTool::Eraser:
-    m_freehandStroke = paint::FreehandStroke{
-      strokeColor(),
-      strokeOptions(),
-      m_pixelPerfectButton->isChecked(),
-      m_toolOptions->brush(*m_strokeTool)};
+  case PaintTool::Noise:
+  case PaintTool::Shade:
+  case PaintTool::Blur:
+    m_freehandStroke = createFreehandStroke();
     continueStroke(pixel, pixel);
     break;
   case PaintTool::Line:
   case PaintTool::Rectangle:
+  case PaintTool::Ellipse:
     m_strokeUsedColor = drawShape(pixel);
     break;
   case PaintTool::Fill:
@@ -2500,7 +2643,10 @@ void TextureEditor::continueStroke(const QPoint&, const QPoint& to)
   switch (*m_strokeTool)
   {
   case PaintTool::Pencil:
-  case PaintTool::Eraser: {
+  case PaintTool::Eraser:
+  case PaintTool::Noise:
+  case PaintTool::Shade:
+  case PaintTool::Blur: {
     const auto rect = m_paintSession.edit(m_materialName, [&](auto& document) {
       return m_freehandStroke->lineTo(document, to.x(), to.y());
     });
@@ -2509,6 +2655,7 @@ void TextureEditor::continueStroke(const QPoint&, const QPoint& to)
   }
   case PaintTool::Line:
   case PaintTool::Rectangle:
+  case PaintTool::Ellipse:
     m_strokeUsedColor = drawShape(to) || m_strokeUsedColor;
     break;
   case PaintTool::Select:
@@ -2580,14 +2727,20 @@ void TextureEditor::finishStroke()
     return paint::PaintRect{};
   });
 
-  const auto color = opaque(m_color);
-  if (
-    tool != PaintTool::Eraser && tool != PaintTool::Select && m_strokeUsedColor
-    && m_color.alpha() > 0 && !kdl::ranges::contains(m_colors, color))
+  // The others only change the colours that are there
+  const auto usesColor = tool != PaintTool::Eraser && tool != PaintTool::Select
+                         && tool != PaintTool::Shade && tool != PaintTool::Blur;
+  if (usesColor && m_strokeUsedColor && m_color.alpha() > 0)
   {
-    m_colors.push_back(color);
-    m_colorTable->setColors(m_colors);
-    updatePaletteSelection();
+    auto colors = std::vector{opaque(m_color)};
+    if (tool == PaintTool::Noise)
+    {
+      for (const auto& color : noiseColors())
+      {
+        colors.push_back(opaque(toQColor(color)));
+      }
+    }
+    addToPalette(colors);
   }
 }
 
@@ -2625,6 +2778,57 @@ paint::StrokeOptions TextureEditor::strokeOptions() const
 RgbaB TextureEditor::strokeColor() const
 {
   return m_strokeTool == PaintTool::Eraser ? RgbaB{0, 0, 0, 0} : toRgba(m_color);
+}
+
+std::vector<RgbaB> TextureEditor::noiseColors() const
+{
+  const auto color = toRgba(m_color);
+  if (!m_toolOptions->noiseVaries())
+  {
+    return {color};
+  }
+
+  const auto ramp = paint::makeRamp(m_rampPanel->settings());
+  return {
+    color, paint::shadeColor(color, ramp, false), paint::shadeColor(color, ramp, true)};
+}
+
+paint::FreehandStroke TextureEditor::createFreehandStroke() const
+{
+  const auto brush = m_toolOptions->brush(*m_strokeTool);
+  const auto pixelPerfect = m_pixelPerfectButton->isChecked();
+  switch (*m_strokeTool)
+  {
+  case PaintTool::Noise:
+    return {
+      paint::makeNoise(
+        noiseColors(),
+        m_toolOptions->noiseDensity(),
+        QRandomGenerator::global()->generate()),
+      strokeOptions(),
+      pixelPerfect,
+      brush};
+  case PaintTool::Shade: {
+    const auto reversed = bool(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
+    return {
+      paint::makeShading(
+        paint::makeRamp(m_rampPanel->settings()),
+        m_toolOptions->shadesLighter() != reversed),
+      strokeOptions(),
+      pixelPerfect,
+      brush};
+  }
+  case PaintTool::Blur:
+    return {
+      paint::makeBlur(
+        paintDocument()->layers()[m_activeLayer].image(m_currentFrame),
+        m_tilesButton->isChecked()),
+      strokeOptions(),
+      pixelPerfect,
+      brush};
+  default:
+    return {strokeColor(), strokeOptions(), pixelPerfect, brush};
+  }
 }
 
 /** Returns false if there is no colour at the given pixel. */

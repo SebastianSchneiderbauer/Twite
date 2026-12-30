@@ -92,6 +92,57 @@ TEST_CASE("PaintToolOptions")
     CHECK(options.brush(PaintTool::Pencil) == paint::Brush{8, 40});
   }
 
+  SECTION("noise has a density instead of an opacity")
+  {
+    auto* vary = options.findChild<QToolButton*>("PaintToolOptions_Vary");
+    REQUIRE(vary != nullptr);
+    CHECK(!vary->isVisible());
+
+    options.setTool(PaintTool::Noise);
+    CHECK(vary->isVisible());
+    CHECK(opacitySlider->accessibleName() == "Density");
+    CHECK(vary->mapTo(&options, vary->rect().topRight()).x() < 250);
+
+    opacitySlider->setValue(35);
+    CHECK(options.noiseDensity() == 35);
+    CHECK(options.brush(PaintTool::Noise).opacity == 100);
+
+    vary->click();
+    CHECK(options.noiseVaries());
+    CHECK(finished.size() == 1);
+
+    options.setNoiseDensity(1000);
+    CHECK(opacitySlider->value() == 100);
+
+    // The pencil still has its own opacity
+    options.setBrush(PaintTool::Pencil, {1, 50});
+    options.setTool(PaintTool::Pencil);
+    CHECK(opacitySlider->value() == 50);
+    CHECK(opacitySlider->accessibleName() == "Opacity");
+    CHECK(!vary->isVisible());
+  }
+
+  SECTION("shading goes in one of two directions")
+  {
+    auto* lighter = options.findChild<QToolButton*>("PaintToolOptions_Lighter");
+    auto* darker = options.findChild<QToolButton*>("PaintToolOptions_Darker");
+    REQUIRE(lighter != nullptr);
+    REQUIRE(darker != nullptr);
+
+    options.setTool(PaintTool::Shade);
+    CHECK(lighter->isVisible());
+    CHECK(darker->isVisible());
+    CHECK(!opacitySlider->isVisible());
+    CHECK(!options.shadesLighter());
+
+    lighter->click();
+    CHECK(options.shadesLighter());
+    CHECK(!darker->isChecked());
+    options.setShadesLighter(false);
+    CHECK(!options.shadesLighter());
+    CHECK(!lighter->isChecked());
+  }
+
   SECTION("setBrush")
   {
     options.setBrush(PaintTool::Pencil, {1000, 0});

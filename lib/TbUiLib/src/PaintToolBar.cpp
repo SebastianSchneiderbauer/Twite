@@ -35,6 +35,15 @@
 
 namespace tb::ui
 {
+namespace
+{
+
+bool isShape(const PaintTool tool)
+{
+  return tool == PaintTool::Rectangle || tool == PaintTool::Ellipse;
+}
+
+} // namespace
 
 PaintToolBar::PaintToolBar(QWidget* parent)
   : QWidget{parent}
@@ -49,13 +58,29 @@ PaintToolBar::PaintToolBar(QWidget* parent)
   addTool(PaintTool::Pencil, "PaintPencil.svg", tr("Pencil (B)"));
   addTool(PaintTool::Eraser, "PaintEraser.svg", tr("Eraser (E)"));
   addTool(
+    PaintTool::Noise, "PaintNoise.svg", tr("Noise (D), for dirt, rust and concrete"));
+  addTool(
+    PaintTool::Shade,
+    "PaintShade.svg",
+    tr(
+      "Shade (H), makes pixels one step lighter or darker\nHold Shift before you "
+      "draw for the opposite"));
+  addTool(PaintTool::Blur, "PaintBlur.svg", tr("Blur (U)"));
+  addTool(
     PaintTool::Line, "PaintLine.svg", tr("Line (N), hold Shift for a straight one"));
   addTool(
     PaintTool::Rectangle,
     "PaintRectangle.svg",
     tr("Rectangle (R), choose it again to fill it, hold Shift for a square"));
+  addTool(
+    PaintTool::Ellipse,
+    "PaintEllipse.svg",
+    tr("Ellipse (O), choose it again to fill it, hold Shift for a circle"));
   addTool(PaintTool::Fill, "PaintFill.svg", tr("Fill (G)"));
-  addTool(PaintTool::Select, "PaintSelect.svg", tr("Select and move (S)\nHold Shift before you drag to add to the selection"));
+  addTool(
+    PaintTool::Select,
+    "PaintSelect.svg",
+    tr("Select and move (S)\nHold Shift before you drag to add to the selection"));
   addTool(
     PaintTool::Eyedropper,
     "PaintEyedropper.svg",
@@ -96,16 +121,29 @@ void PaintToolBar::setTool(const PaintTool tool)
   }
 }
 
-bool PaintToolBar::rectangleFilled() const
+bool PaintToolBar::shapeFilled(const PaintTool tool) const
 {
-  return m_rectangleFilled;
+  contract_pre(isShape(tool));
+
+  return tool == PaintTool::Ellipse ? m_ellipseFilled : m_rectangleFilled;
 }
 
-void PaintToolBar::setRectangleFilled(const bool filled)
+void PaintToolBar::setShapeFilled(const PaintTool tool, const bool filled)
 {
-  m_rectangleFilled = filled;
-  m_buttons[size_t(PaintTool::Rectangle)]->setIcon(
-    loadSVGIcon(filled ? "PaintRectangleFilled.svg" : "PaintRectangle.svg"));
+  contract_pre(isShape(tool));
+
+  if (tool == PaintTool::Ellipse)
+  {
+    m_ellipseFilled = filled;
+    m_buttons[size_t(tool)]->setIcon(
+      loadSVGIcon(filled ? "PaintEllipseFilled.svg" : "PaintEllipse.svg"));
+  }
+  else
+  {
+    m_rectangleFilled = filled;
+    m_buttons[size_t(tool)]->setIcon(
+      loadSVGIcon(filled ? "PaintRectangleFilled.svg" : "PaintRectangle.svg"));
+  }
 }
 
 void PaintToolBar::paintEvent(QPaintEvent*)
@@ -140,16 +178,16 @@ void PaintToolBar::addTool(
   button->setAutoExclusive(true);
   // Drawing goes on in the canvas, so it must keep the focus
   button->setFocusPolicy(Qt::NoFocus);
-  if (tool == PaintTool::Rectangle)
+  if (isShape(tool))
   {
     // It's chosen before the click ends, so remember what it was before
-    connect(button, &QToolButton::pressed, this, [this, button]() {
-      button->setProperty("wasChecked", m_tool == PaintTool::Rectangle);
+    connect(button, &QToolButton::pressed, this, [this, tool, button]() {
+      button->setProperty("wasChecked", m_tool == tool);
     });
-    connect(button, &QToolButton::clicked, this, [this, button]() {
+    connect(button, &QToolButton::clicked, this, [this, tool, button]() {
       if (button->property("wasChecked").toBool())
       {
-        setRectangleFilled(!m_rectangleFilled);
+        setShapeFilled(tool, !shapeFilled(tool));
       }
     });
   }
