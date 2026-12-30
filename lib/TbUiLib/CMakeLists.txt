@@ -25,6 +25,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CollapsibleTitledPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorButton.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorModel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorRampPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorTable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorsPreferencePane.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CompilationContext.cpp
@@ -233,6 +234,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CollapsibleTitledPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ColorButton.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ColorModel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ColorRampPanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ColorTable.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ColorsPreferencePane.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/CompilationContext.h
