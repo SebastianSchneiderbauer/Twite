@@ -41,6 +41,8 @@ add_library(TbPaintLib STATIC)
 
 target_sources(TbPaintLib
   PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushEffects.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorRamp.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FreehandStroke.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ImportImage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PaintDocument.cpp
@@ -54,6 +56,8 @@ target_sources(TbPaintLib
     BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include
     FILES
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/AnimationSettings.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/BrushEffects.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/ColorRamp.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/FreehandStroke.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/ImportImage.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintDocument.h

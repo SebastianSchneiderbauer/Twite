@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace tb::paint
 {
@@ -58,7 +59,20 @@ FreehandStroke::FreehandStroke(
   const StrokeOptions options,
   const bool pixelPerfect,
   const Brush brush)
-  : m_color{color}
+  : FreehandStroke{
+      [color](int, int, const RgbaB&) { return std::optional{color}; },
+      options,
+      pixelPerfect,
+      brush}
+{
+}
+
+FreehandStroke::FreehandStroke(
+  PixelEffect effect,
+  const StrokeOptions options,
+  const bool pixelPerfect,
+  const Brush brush)
+  : m_effect{std::move(effect)}
   , m_options{options}
   , m_pixelPerfect{pixelPerfect && brush.size == 1}
   , m_brush{brush}
@@ -108,12 +122,18 @@ PaintRect FreehandStroke::addPixel(PaintDocument& document, const int x, const i
           m_visits[size_t(targetY) * size_t(image.width()) + size_t(targetX)];
         if (visits == 0)
         {
-          const auto color =
-            m_brush.opacity >= 100
-              ? m_color
-              : mixColors(
-                  image.pixel(targetX, targetY), m_color, m_brush.opacity / 100.0);
-          drawn = merge(drawn, image.setPixel(targetX, targetY, color));
+          const auto before = image.pixel(targetX, targetY);
+          if (const auto color = m_effect(targetX, targetY, before))
+          {
+            drawn = merge(
+              drawn,
+              image.setPixel(
+                targetX,
+                targetY,
+                m_brush.opacity >= 100
+                  ? *color
+                  : mixColors(before, *color, m_brush.opacity / 100.0)));
+          }
         }
         if (visits < std::numeric_limits<uint16_t>::max())
         {

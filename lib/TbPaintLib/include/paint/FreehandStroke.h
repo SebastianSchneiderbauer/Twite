@@ -24,6 +24,7 @@
 #include "paint/PaintRect.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -53,6 +54,13 @@ struct Brush
 std::vector<PaintRect> brushRows(int size);
 
 /**
+ * Returns what a stroke draws at the given position of the image, or nothing to leave the
+ * pixel alone. The colour is the one from before the stroke.
+ */
+using PixelEffect =
+  std::function<std::optional<RgbaB>(int x, int y, const RgbaB& before)>;
+
+/**
  * Draws a line that follows the pointer.
  *
  * A pointer that moves diagonally often goes through a corner, which makes the line look
@@ -62,7 +70,7 @@ std::vector<PaintRect> brushRows(int size);
 class FreehandStroke
 {
 private:
-  RgbaB m_color;
+  PixelEffect m_effect;
   StrokeOptions m_options;
   bool m_pixelPerfect;
   Brush m_brush;
@@ -78,6 +86,8 @@ private:
 
 public:
   FreehandStroke(RgbaB color, StrokeOptions options, bool pixelPerfect, Brush brush = {});
+  FreehandStroke(
+    PixelEffect effect, StrokeOptions options, bool pixelPerfect, Brush brush = {});
 
   /**
    * Continues the line to the given pixel, or starts it there. The document must have an
