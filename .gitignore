@@ -22,3 +22,5 @@ Thumbs.db
 
 app/resources/documentation/help/index.html
 
+# Private guide, never commit
+/docs/ANIMATED_TEXTURES.md
