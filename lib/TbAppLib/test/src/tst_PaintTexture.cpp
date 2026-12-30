@@ -216,4 +216,54 @@ TEST_CASE("PaintTexture")
   }
 }
 
+TEST_CASE("ShownFrame")
+{
+  // Two frames of three pixels in a row
+  auto images = std::vector<paint::PaintImage>{};
+  images.emplace_back(3, 1, Pixels{1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255});
+  images.emplace_back(3, 1, Pixels{4, 0, 0, 255, 5, 0, 0, 255, 6, 0, 0, 0});
+  auto layers = std::vector<paint::PaintLayer>{};
+  layers.emplace_back("Background", std::move(images));
+  const auto document =
+    paint::PaintDocument{std::move(layers), paint::AnimationSettings{}};
+
+  const auto shownReds = [&](const ShownFrame& shownFrame) {
+    const auto shown = flatten(document, document.bounds(), shownFrame);
+    return Pixels{shown[0], shown[4], shown[8]};
+  };
+
+  SECTION("flatten")
+  {
+    CHECK(shownReds({}) == Pixels{1, 2, 3});
+    CHECK(shownReds({0, 1, 0}) == Pixels{3, 1, 2});
+    CHECK(shownReds({0, -1, 0}) == Pixels{2, 3, 1});
+    CHECK(shownReds({0, 7, 5}) == Pixels{3, 1, 2});
+    CHECK(shownReds({1, 0, 0})[0] == 4);
+    CHECK(flatten(document, {1, 0, 1, 1}, {0, 1, 0}) == Pixels{1, 0, 0, 255});
+  }
+
+  SECTION("shownRect")
+  {
+    const auto rect = paint::PaintRect{1, 0, 1, 1};
+    CHECK(shownRect(document, rect, {1, 0, 0}) == rect);
+    CHECK(shownRect(document, rect, {0, 1, 0}) == document.bounds());
+    CHECK(shownRect(document, {}, {0, 1, 0}).empty());
+  }
+
+  SECTION("makeTexturePatches")
+  {
+    const auto patches =
+      makeTexturePatches(document, {0, 0, 1, 1}, GL_RGBA, 1, ShownFrame{0, 1, 0});
+    REQUIRE(patches.size() == 1);
+    CHECK(pixels(patches[0]) == Pixels{3, 0, 0, 255, 1, 0, 0, 255, 2, 0, 0, 255});
+  }
+
+  SECTION("alphaDomain")
+  {
+    CHECK(alphaDomain(document, document.bounds(), 0) == img::ImageAlphaDomain::Opaque);
+    CHECK(alphaDomain(document, document.bounds(), 1) == img::ImageAlphaDomain::Binary);
+    CHECK(alphaDomain(document) == img::ImageAlphaDomain::Binary);
+  }
+}
+
 } // namespace tb::ui
