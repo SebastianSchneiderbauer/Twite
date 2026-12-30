@@ -495,6 +495,72 @@ TEST_CASE("cropRepeated")
   CHECK(image.pixel(3, 0) == Red);
 }
 
+TEST_CASE("PaintDocument: resize")
+{
+  auto layers = std::vector<PaintLayer>{};
+  layers.emplace_back("Bottom", std::vector{filled(4, 2, Red), filled(4, 2, Green)});
+  layers.emplace_back("Top", std::vector(2, PaintImage{4, 2}), false, uint8_t(100));
+  auto document = PaintDocument{std::move(layers), AnimationSettings{}};
+  fill(document, 0, {3, 1, 1, 1}, Blue);
+
+  SECTION("cuts and extends all layers and frames")
+  {
+    // One column less on the left, one row more at the top, and two more at the bottom
+    CHECK(document.resize({1, -1, 3, 5}) == PaintRect{0, 0, 3, 5});
+    CHECK(document.bounds() == PaintRect{0, 0, 3, 5});
+    REQUIRE(document.layers().size() == 2);
+    CHECK(document.layers()[1].name() == "Top");
+    CHECK(!document.layers()[1].visible());
+    CHECK(document.layers()[1].opacity() == 100);
+    for (const auto& layer : document.layers())
+    {
+      CHECK(layer.image(0).bounds() == document.bounds());
+      CHECK(layer.image(1).bounds() == document.bounds());
+    }
+
+    CHECK(flattenedPixel(document, 0, 0) == RgbaB{0, 0, 0, 0});
+    CHECK(flattenedPixel(document, 0, 1) == Red);
+    CHECK(flattenedPixel(document, 2, 2) == Blue);
+    CHECK(flattenedPixel(document, 2, 3) == RgbaB{0, 0, 0, 0});
+    CHECK(flattenedPixel(document, 2, 2, 1) == Green);
+  }
+
+  SECTION("is one step of the undo history")
+  {
+    document.resize({2, 0, 2, 2});
+    fill(document, 0, {0, 0, 1, 1}, Green);
+
+    document.undo();
+    CHECK(document.undo() == PaintRect{0, 0, 4, 2});
+    CHECK(document.bounds() == PaintRect{0, 0, 4, 2});
+    CHECK(flattenedPixel(document, 0, 0) == Red);
+    CHECK(flattenedPixel(document, 3, 1) == Blue);
+
+    document.undo();
+    CHECK(flattenedPixel(document, 3, 1) == Red);
+    CHECK(!document.isModified());
+
+    document.redo();
+    CHECK(document.redo() == PaintRect{0, 0, 2, 2});
+    document.redo();
+    CHECK(flattenedPixel(document, 0, 0) == Green);
+    CHECK(flattenedPixel(document, 1, 1) == Blue);
+  }
+
+  SECTION("can lose everything")
+  {
+    document.resize({10, 10, 2, 2});
+    CHECK(document.flatten(document.bounds()) == Pixels(16, 0));
+  }
+
+  SECTION("does nothing if the size stays the same")
+  {
+    document.undo();
+    CHECK(document.resize({0, 0, 4, 2}) == PaintRect{});
+    CHECK(!document.canUndo());
+  }
+}
+
 TEST_CASE("PaintDocument: the first frame operation starts the animation")
 {
   auto document = PaintDocument{PaintImage{2, 2}};

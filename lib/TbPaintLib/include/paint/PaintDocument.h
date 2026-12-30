@@ -67,7 +67,8 @@ public:
 };
 
 /**
- * A stack of layers of the same size with an undo history.
+ * A stack of layers of the same size with an undo history. Resizing it, or undoing that,
+ * changes that size.
  *
  * Every function that changes how the document looks returns the rectangle that must be
  * flattened again. Pixels can only be changed during a stroke, and each stroke is one
@@ -170,6 +171,12 @@ public:
   PaintRect setLayerVisible(size_t index, bool visible);
   PaintRect setLayerOpacity(size_t index, uint8_t opacity);
 
+  /**
+   * Cuts all layers and frames down to the given area of the document, or extends them
+   * with transparent pixels where the area lies outside. The area must not be empty.
+   */
+  PaintRect resize(const PaintRect& area);
+
   /** Always 1 unless the document is animated. */
   size_t frameCount() const;
 
@@ -251,6 +258,8 @@ public:
 private:
   PaintRect changeLayers(std::vector<PaintLayer> layers);
   PaintRect changeLayers(
+    std::vector<PaintLayer> layers, std::optional<AnimationSettings> animation);
+  PaintRect setLayers(
     std::vector<PaintLayer> layers, std::optional<AnimationSettings> animation);
   PaintRect changeFrames(
     const std::function<void(std::vector<std::shared_ptr<PaintImage>>&)>& change);

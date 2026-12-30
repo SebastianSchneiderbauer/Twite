@@ -236,6 +236,35 @@ PaintRect PaintDocument::setLayerOpacity(const size_t index, const uint8_t opaci
   return changeLayers(std::move(layers));
 }
 
+PaintRect PaintDocument::resize(const PaintRect& area)
+{
+  contract_pre(!area.empty());
+
+  if (area == bounds())
+  {
+    return {};
+  }
+
+  // The undo history needs the old images, so they must not be changed
+  const auto kept = intersect(area, bounds());
+  auto layers = m_layers;
+  for (auto& layer : layers)
+  {
+    for (auto& image : layer.m_images)
+    {
+      auto resized = std::make_shared<PaintImage>(area.width, area.height);
+      if (!kept.empty())
+      {
+        resized->setPixels(
+          {kept.x - area.x, kept.y - area.y, kept.width, kept.height},
+          image->pixels(kept));
+      }
+      image = std::move(resized);
+    }
+  }
+  return changeLayers(std::move(layers));
+}
+
 size_t PaintDocument::frameCount() const
 {
   return m_layers.front().frameCount();
@@ -423,9 +452,7 @@ PaintRect PaintDocument::undo()
         return step.rect;
       },
       [&](const LayerStep& step) {
-        m_layers = step.before;
-        m_animation = step.animationBefore;
-        return bounds();
+        return setLayers(step.before, step.animationBefore);
       }),
     m_steps[m_position]);
 }
@@ -442,9 +469,7 @@ PaintRect PaintDocument::redo()
         return pixelStep.rect;
       },
       [&](const LayerStep& layerStep) {
-        m_layers = layerStep.after;
-        m_animation = layerStep.animationAfter;
-        return bounds();
+        return setLayers(layerStep.after, layerStep.animationAfter);
       }),
     step);
 }
@@ -487,8 +512,16 @@ PaintRect PaintDocument::changeLayers(
   contract_pre(!strokeActive());
 
   addStep(LayerStep{m_layers, layers, m_animation, animation});
+  return setLayers(std::move(layers), std::move(animation));
+}
+
+PaintRect PaintDocument::setLayers(
+  std::vector<PaintLayer> layers, std::optional<AnimationSettings> animation)
+{
   m_layers = std::move(layers);
   m_animation = std::move(animation);
+  m_width = m_layers.front().image().width();
+  m_height = m_layers.front().image().height();
   return bounds();
 }
 
