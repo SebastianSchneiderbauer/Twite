@@ -156,6 +156,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RecentDocuments.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RenderView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ReplaceMaterialDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ResizeFrame.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ResizePanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RotateToolPage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SlidePanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SweepToolPage.cpp
@@ -367,6 +369,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RecentDocuments.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RenderView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ReplaceMaterialDialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ResizeFrame.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ResizePanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RotateToolPage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SlidePanel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SweepToolPage.h

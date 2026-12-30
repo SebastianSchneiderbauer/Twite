@@ -35,6 +35,8 @@ class QPushButton;
 namespace tb::ui
 {
 
+constexpr auto MaxTextureSize = 4096;
+
 struct TextureSize
 {
   int width;

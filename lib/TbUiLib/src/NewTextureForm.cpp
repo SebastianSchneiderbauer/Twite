@@ -42,7 +42,6 @@ namespace
 {
 
 constexpr auto MaxFormWidth = 420;
-constexpr auto MaxTextureSize = 4096;
 constexpr auto SuggestedSizes = std::array{16, 32, 64, 128, 256};
 constexpr auto DefaultSize = TextureSize{64, 64};
 constexpr auto SuggestedImportSizes = std::array{32, 64, 128, 256, 512};

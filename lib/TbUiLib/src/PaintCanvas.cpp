@@ -24,6 +24,7 @@
 #include <QNativeGestureEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QStyle>
 #include <QTimer>
 #include <QWheelEvent>
@@ -57,6 +58,9 @@ constexpr auto StemLength = 20.0;
 
 // Handles in the middle of a shorter side would be in the way
 constexpr auto MinSideWithHandle = 30.0;
+
+// Leaves space around the image to drag the frame outwards
+constexpr auto ResizeMargin = 1.3;
 
 constexpr auto SnapAngle = 15.0;
 constexpr auto RightAngleTolerance = 2.0;
@@ -128,6 +132,9 @@ void PaintCanvas::setDocument(const paint::PaintDocument* document)
   // It belongs to the old document, so it must not fade out over the new one
   m_faceOutline = {};
   m_faceOutlineFade = {};
+  m_resizeDrag = std::nullopt;
+  m_resizeFade = {};
+  m_resizeLabelFade = {};
   if (m_document)
   {
     documentDidChange(m_document->bounds());
@@ -179,8 +186,18 @@ void PaintCanvas::documentDidChange(const paint::PaintRect& rect)
       m_image.scanLine(changed.y + y) + size_t(changed.x) * 4);
   }
 
-  if (sizeChanged)
+  if (sizeChanged && resizing() && size == QSize{m_resizeRect.width, m_resizeRect.height})
   {
+    // The remaining pixels must not move on the screen
+    const auto offset = QPointF(m_resizeRect.x, m_resizeRect.y);
+    m_view.center -= offset;
+    m_targetView.center -= offset;
+    m_resizeRect = m_document->bounds();
+    stopResizing();
+  }
+  else if (sizeChanged)
+  {
+    stopResizing();
     m_fitted = true;
     setTargetView(fittedView(), false);
   }
@@ -357,6 +374,52 @@ void PaintCanvas::setBrushPreview(std::optional<BrushPreview> preview)
   updateBrushArea();
 }
 
+void PaintCanvas::startResizing(const QSize& maxSize)
+{
+  if (m_document && !resizing())
+  {
+    finishStroke();
+    // The copies fade out, so the view must return to the image itself
+    moveToNearestTile();
+    m_maxDocumentSize = maxSize;
+    m_resizeRect = m_document->bounds();
+    setFade(m_resizeFade, true);
+    setTargetView(m_fitted ? fittedView() : m_targetView, true);
+    updateCursor();
+  }
+}
+
+void PaintCanvas::stopResizing()
+{
+  if (resizing())
+  {
+    m_resizeDrag = std::nullopt;
+    setFade(m_resizeFade, false);
+    setFade(m_resizeLabelFade, false);
+    setTargetView(m_fitted ? fittedView() : m_targetView, true);
+    updateCursor();
+  }
+}
+
+bool PaintCanvas::resizing() const
+{
+  return m_resizeFade.visible;
+}
+
+const paint::PaintRect& PaintCanvas::resizeRect() const
+{
+  return m_resizeRect;
+}
+
+void PaintCanvas::setResizeRect(const paint::PaintRect& rect)
+{
+  if (resizing() && rect != m_resizeRect)
+  {
+    m_resizeRect = rect;
+    setTargetView(m_fitted ? fittedView() : m_targetView, true);
+  }
+}
+
 PaintCanvas::ViewState PaintCanvas::viewState() const
 {
   return {m_targetView.logZoom, m_targetView.center, m_fitted};
@@ -454,9 +517,13 @@ void PaintCanvas::paintEvent(QPaintEvent* event)
     QRect{pixelAt(event->rect().topLeft()), pixelAt(event->rect().bottomRight())};
   const auto source = pixels.intersected(m_image.rect());
 
-  if (m_tiles.opacity > 0.0)
+  if (editingOpacity(m_tiles) > 0.0)
   {
-    paintTiles(painter, pixels, m_tiles.opacity);
+    paintTiles(painter, pixels, editingOpacity(m_tiles));
+  }
+  if (m_resizeFade.opacity > 0.0)
+  {
+    paintAddedArea(painter);
   }
   if (!source.isEmpty())
   {
@@ -473,6 +540,10 @@ void PaintCanvas::paintEvent(QPaintEvent* event)
   if (m_selection.opacity > 0.0)
   {
     paintSelection(painter);
+  }
+  if (m_resizeFade.opacity > 0.0)
+  {
+    paintResizeFrame(painter);
   }
   if (m_brushPixel)
   {
@@ -561,7 +632,7 @@ void PaintCanvas::paintFaceOutline(QPainter& painter) const
 
 void PaintCanvas::paintSelection(QPainter& painter) const
 {
-  painter.setOpacity(std::clamp(m_selection.opacity, 0.0, 1.0));
+  painter.setOpacity(editingOpacity(m_selection));
   painter.setBrush(Qt::NoBrush);
 
   const auto copies = m_tiles.visible ? 1 : 0;
@@ -646,6 +717,112 @@ void PaintCanvas::paintSelectionFrame(QPainter& painter, const QPoint& imageOffs
   painter.drawLines(lines.data(), int(lines.size()));
 }
 
+/** What only matters while drawing gives way to the frame. */
+double PaintCanvas::editingOpacity(const Fade& fade) const
+{
+  return std::clamp(fade.opacity, 0.0, 1.0)
+         * (1.0 - std::clamp(m_resizeFade.opacity, 0.0, 1.0));
+}
+
+/** Paints the transparent pixels that the document would get. */
+void PaintCanvas::paintAddedArea(QPainter& painter) const
+{
+  static const auto checkerboard = makeCheckerboard();
+  const auto pixels =
+    QRect{m_resizeRect.x, m_resizeRect.y, m_resizeRect.width, m_resizeRect.height};
+  const auto visible = QRect{pixelAt(rect().topLeft()), pixelAt(rect().bottomRight())};
+  const auto area = pixels.intersected(visible);
+  if (!area.isEmpty())
+  {
+    painter.save();
+    painter.setOpacity(std::clamp(m_resizeFade.opacity, 0.0, 1.0));
+    painter.fillRect(widgetRect(QRectF{area}), checkerboard);
+    paintGrid(painter, area, painter.opacity());
+    painter.restore();
+  }
+}
+
+void PaintCanvas::paintResizeFrame(QPainter& painter) const
+{
+  const auto frame = widgetRect(
+    QRectF(m_resizeRect.x, m_resizeRect.y, m_resizeRect.width, m_resizeRect.height));
+
+  painter.save();
+  painter.setOpacity(std::clamp(m_resizeFade.opacity, 0.0, 1.0));
+
+  // The part that will be cut off
+  auto outside = QPainterPath{};
+  outside.addRect(widgetRect(QRectF{m_image.rect()}));
+  auto inside = QPainterPath{};
+  inside.addRect(frame);
+  auto shade = palette().color(QPalette::Base);
+  shade.setAlpha(200);
+  painter.fillPath(outside.subtracted(inside), shade);
+
+  // Dark and light, so that the frame can be seen on any texture. It goes around the
+  // pixels.
+  const auto line = frame.adjusted(-0.5, -0.5, 0.5, 0.5);
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(
+    QPen{QColor{0, 0, 0, 160}, 3.0, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin});
+  painter.drawRect(line);
+  painter.setPen(QPen{Qt::white, 1.0, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin});
+  painter.drawRect(line);
+
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setPen(QPen{Qt::black, 1.0});
+  painter.setBrush(Qt::white);
+  for (auto y = -1; y <= 1; ++y)
+  {
+    for (auto x = -1; x <= 1; ++x)
+    {
+      const auto side = x == 0 ? frame.width() : frame.height();
+      const auto isCorner = x != 0 && y != 0;
+      if (isCorner || ((x != 0 || y != 0) && side >= MinSideWithHandle))
+      {
+        const auto position = QPointF{
+          line.center().x() + x * line.width() / 2.0,
+          line.center().y() + y * line.height() / 2.0};
+        // Lines are sharp in the middle of a pixel
+        const auto center =
+          QPointF{std::floor(position.x()) + 0.5, std::floor(position.y()) + 0.5};
+        const auto offset = (HandleSize - 1) / 2.0;
+        painter.drawRect(
+          QRectF{
+            center - QPointF{offset, offset}, QSizeF(HandleSize - 1, HandleSize - 1)});
+      }
+    }
+  }
+
+  if (m_resizeLabelFade.opacity > 0.0)
+  {
+    paintResizeLabel(painter, frame);
+  }
+  painter.restore();
+}
+
+/** Shows the size below the frame, so that the user can look there while dragging. */
+void PaintCanvas::paintResizeLabel(QPainter& painter, const QRectF& frame) const
+{
+  constexpr auto Distance = 10.0;
+  const auto text = tr("%1 \u00d7 %2").arg(m_resizeRect.width).arg(m_resizeRect.height);
+  const auto textSize = painter.fontMetrics().size(Qt::TextSingleLine, text);
+  auto label = QRectF{QPointF{}, QSizeF(textSize.width() + 16, textSize.height() + 6)};
+  label.moveCenter(frame.center());
+  label.moveTop(frame.bottom() + Distance);
+  label.moveLeft(
+    std::clamp(label.left(), 4.0, std::max(4.0, width() - label.width() - 4)));
+  label.moveTop(
+    std::clamp(label.top(), 4.0, std::max(4.0, height() - label.height() - 4)));
+
+  painter.setOpacity(painter.opacity() * std::clamp(m_resizeLabelFade.opacity, 0.0, 1.0));
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(QColor{0, 0, 0, 200});
+  painter.drawRoundedRect(label, 6.0, 6.0);
+  painter.setPen(Qt::white);
+  painter.drawText(label, Qt::AlignCenter, text);
+}
+
 void PaintCanvas::paintBrush(QPainter& painter) const
 {
   painter.setOpacity(1.0);
@@ -716,7 +893,7 @@ void PaintCanvas::paintMirrorLines(QPainter& painter, const QRect& pixels) const
     painter.drawLine(start, end);
   };
 
-  painter.setOpacity(std::clamp(m_mirrorX.opacity, 0.0, 1.0));
+  painter.setOpacity(editingOpacity(m_mirrorX));
   if (m_mirrorX.opacity > 0.0)
   {
     const auto x = image.center().x();
@@ -724,7 +901,7 @@ void PaintCanvas::paintMirrorLines(QPainter& painter, const QRect& pixels) const
       {x, std::max(image.top(), target.top())},
       {x, std::min(image.bottom(), target.bottom())});
   }
-  painter.setOpacity(std::clamp(m_mirrorY.opacity, 0.0, 1.0));
+  painter.setOpacity(editingOpacity(m_mirrorY));
   if (m_mirrorY.opacity > 0.0)
   {
     const auto y = image.center().y();
@@ -746,6 +923,7 @@ void PaintCanvas::resizeEvent(QResizeEvent* event)
 void PaintCanvas::hideEvent(QHideEvent* event)
 {
   finishStroke();
+  finishResizeDrag();
   m_pointer = std::nullopt;
   updateBrushPixel();
   QWidget::hideEvent(event);
@@ -775,6 +953,11 @@ void PaintCanvas::keyPressEvent(QKeyEvent* event)
     if (strokeActive())
     {
       cancelStroke();
+    }
+    else if (m_resizeDrag)
+    {
+      changeResizeRect(m_resizeDrag->rect);
+      finishResizeDrag();
     }
     else
     {
@@ -819,7 +1002,7 @@ void PaintCanvas::keyReleaseEvent(QKeyEvent* event)
 void PaintCanvas::mousePressEvent(QMouseEvent* event)
 {
   m_pointer = event->position();
-  if (!m_document || strokeActive() || m_panPosition)
+  if (!m_document || strokeActive() || m_resizeDrag || m_panPosition)
   {
     return;
   }
@@ -831,6 +1014,15 @@ void PaintCanvas::mousePressEvent(QMouseEvent* event)
     m_panPosition = event->position();
     updateCursor();
     updateBrushPixel();
+  }
+  else if (event->button() == Qt::LeftButton && resizing())
+  {
+    if (const auto handle = resizeHandleAt(event->position()))
+    {
+      m_resizeDrag = ResizeDrag{*handle, m_resizeRect, imagePosition(event->position())};
+      setFade(m_resizeLabelFade, !handle->moves());
+      updateCursor();
+    }
   }
   else if (event->button() == Qt::LeftButton)
   {
@@ -858,6 +1050,10 @@ void PaintCanvas::mouseMoveEvent(QMouseEvent* event)
   {
     pan(event->position() - *m_panPosition);
     m_panPosition = event->position();
+  }
+  else if (m_resizeDrag)
+  {
+    dragResizeFrame(event->position(), event->modifiers());
   }
   else if (m_handleDrag)
   {
@@ -890,6 +1086,7 @@ void PaintCanvas::mouseReleaseEvent(QMouseEvent* event)
   }
   else if (event->button() == Qt::LeftButton)
   {
+    finishResizeDrag();
     finishStroke();
   }
 }
@@ -939,8 +1136,8 @@ PaintCanvas::View PaintCanvas::fittedView() const
   }
 
   // Tiles need half a copy on each side to show how they fit together
-  const auto count = m_tiles.visible ? 2 : 1;
-  const auto content = QRectF{m_image.rect()};
+  const auto count = resizing() ? ResizeMargin : m_tiles.visible ? 2.0 : 1.0;
+  const auto content = contentRect();
   const auto zoom = std::min(
     double(width() - 2 * FitMargin) / (content.width() * count),
     double(height() - 2 * FitMargin) / (content.height() * count));
@@ -951,15 +1148,25 @@ PaintCanvas::View PaintCanvas::fittedView() const
   return {std::log2(level), content.center()};
 }
 
+/** The image and the area that it will have, in pixels of the image. */
+QRectF PaintCanvas::contentRect() const
+{
+  const auto image = QRectF{m_image.rect()};
+  return resizing()
+           ? image.united(QRectF(
+               m_resizeRect.x, m_resizeRect.y, m_resizeRect.width, m_resizeRect.height))
+           : image;
+}
+
 /** Keeps a part of the image in view. Tiles go on forever. */
 QPointF PaintCanvas::clampCenter(const QPointF& center) const
 {
-  if (m_tiles.visible)
+  if (m_tiles.visible && !resizing())
   {
     return center;
   }
 
-  const auto content = QRectF{m_image.rect()};
+  const auto content = contentRect();
   return {
     std::clamp(center.x(), content.left(), content.right()),
     std::clamp(center.y(), content.top(), content.bottom())};
@@ -1030,7 +1237,7 @@ void PaintCanvas::pan(const QPointF& delta)
 /** Moves the view by whole tiles, which cannot be seen, to the image itself. */
 void PaintCanvas::moveToNearestTile()
 {
-  if (m_tiles.visible && !m_image.isNull())
+  if (m_tiles.visible && !resizing() && !m_image.isNull())
   {
     const auto offset = QPointF{
       std::floor(m_targetView.center.x() / m_image.width()) * m_image.width(),
@@ -1110,7 +1317,14 @@ void PaintCanvas::animate()
     m_view.center.ry(), m_velocity.center.ry(), m_targetView.center.y(), seconds);
 
   auto fading = false;
-  for (auto* fade : {&m_tiles, &m_mirrorX, &m_mirrorY, &m_selection, &m_faceOutlineFade})
+  for (auto* fade :
+       {&m_tiles,
+        &m_mirrorX,
+        &m_mirrorY,
+        &m_selection,
+        &m_faceOutlineFade,
+        &m_resizeFade,
+        &m_resizeLabelFade})
   {
     const auto target = fade->visible ? 1.0 : 0.0;
     moveOnSpring(fade->opacity, fade->velocity, target, seconds);
@@ -1151,6 +1365,19 @@ void PaintCanvas::updateCursor()
   else if (m_spacePressed)
   {
     setCursor(Qt::OpenHandCursor);
+  }
+  else if (resizing())
+  {
+    const auto position = m_pointer.value_or(QPointF{mapFromGlobal(QCursor::pos())});
+    const auto handle =
+      m_resizeDrag ? std::optional{m_resizeDrag->handle} : resizeHandleAt(position);
+    setCursor(
+      !handle                    ? Qt::ArrowCursor
+      : handle->moves()          ? Qt::SizeAllCursor
+      : handle->y == 0           ? Qt::SizeHorCursor
+      : handle->x == 0           ? Qt::SizeVerCursor
+      : (handle->x == handle->y) ? Qt::SizeFDiagCursor
+                                 : Qt::SizeBDiagCursor);
   }
   else
   {
@@ -1383,11 +1610,59 @@ void PaintCanvas::dragHandle(
   }
 }
 
+std::optional<FrameHandle> PaintCanvas::resizeHandleAt(const QPointF& position) const
+{
+  return frameHandleAt(
+    widgetRect(
+      QRectF(m_resizeRect.x, m_resizeRect.y, m_resizeRect.width, m_resizeRect.height)),
+    position,
+    HandleReach);
+}
+
+void PaintCanvas::changeResizeRect(const paint::PaintRect& rect)
+{
+  if (rect != m_resizeRect)
+  {
+    // The view stays where it is until the end of the drag
+    m_resizeRect = rect;
+    update();
+    emit resizeRectChanged(rect);
+  }
+}
+
+void PaintCanvas::dragResizeFrame(
+  const QPointF& position, const Qt::KeyboardModifiers modifiers)
+{
+  const auto offset = imagePosition(position) - m_resizeDrag->start;
+  changeResizeRect(dragFrame(
+    m_resizeDrag->rect,
+    m_resizeDrag->handle,
+    offset.toPoint(),
+    bool(modifiers & Qt::ShiftModifier),
+    m_image.size(),
+    m_maxDocumentSize));
+}
+
+/** Keeps the frame where it was dragged. */
+void PaintCanvas::finishResizeDrag()
+{
+  if (m_resizeDrag)
+  {
+    m_resizeDrag = std::nullopt;
+    setFade(m_resizeLabelFade, false);
+    if (m_fitted)
+    {
+      setTargetView(fittedView(), true);
+    }
+    updateCursor();
+  }
+}
+
 /** Moves the preview of the brush to the pointer, or hides it. */
 void PaintCanvas::updateBrushPixel()
 {
   const auto isVisible = m_brushPreview && m_pointer && m_document && !m_panPosition
-                         && !m_spacePressed && !m_handleDrag
+                         && !m_spacePressed && !m_handleDrag && !resizing()
                          && (m_strokePixel || !handleAt(*m_pointer));
   const auto pixel = isVisible ? std::optional{pixelAt(*m_pointer)} : std::nullopt;
   if (pixel != m_brushPixel)

@@ -659,6 +659,124 @@ TEST_CASE("PaintCanvas")
     CHECK(canvas.pixelAt(position + QPoint{24, 12}) == QPoint{8, 4});
   }
 
+  SECTION("resizing")
+  {
+    using Rect = paint::PaintRect;
+    qRegisterMetaType<Rect>();
+
+    // With space around the image, which is 16 x 8 pixels large
+    canvas.resize(400, 300);
+    canvas.setTiled(true);
+    canvas.startResizing({64, 64});
+    canvas.show();
+    canvas.setBrushPreview(BrushPreview{});
+    CHECK(canvas.resizing());
+    CHECK(canvas.resizeRect() == document.bounds());
+
+    auto started = QSignalSpy{&canvas, &PaintCanvas::strokeStarted};
+    auto changed = QSignalSpy{&canvas, &PaintCanvas::resizeRectChanged};
+    const auto zoom = int(std::lround(canvas.zoom()));
+
+    // The corners of the image
+    const auto topLeft = positionOf(canvas, {0, 0}) - QPoint{zoom / 2, zoom / 2};
+    const auto bottomRight = topLeft + QPoint{16 * zoom, 8 * zoom};
+
+    SECTION("dragging a corner")
+    {
+      QTest::mousePress(&canvas, Qt::LeftButton, {}, bottomRight);
+      moveMouse(canvas, bottomRight + QPoint{3 * zoom, -2 * zoom}, Qt::LeftButton);
+      CHECK(canvas.resizeRect() == Rect{0, 0, 19, 6});
+      REQUIRE(changed.size() == 1);
+      CHECK(changed[0][0].value<Rect>() == Rect{0, 0, 19, 6});
+
+      SECTION("until the button is released")
+      {
+        QTest::mouseRelease(&canvas, Qt::LeftButton);
+        moveMouse(canvas, topLeft);
+        CHECK(canvas.resizeRect() == Rect{0, 0, 19, 6});
+      }
+
+      SECTION("Escape brings the old frame back")
+      {
+        QTest::keyClick(&canvas, Qt::Key_Escape);
+        CHECK(canvas.resizeRect() == Rect{0, 0, 16, 8});
+        CHECK(canvas.resizing());
+      }
+      CHECK(changed.back()[0].value<Rect>() == canvas.resizeRect());
+      CHECK(started.empty());
+    }
+
+    SECTION("dragging a side or the frame")
+    {
+      const auto left = QPoint{topLeft.x(), topLeft.y() + 3 * zoom};
+      QTest::mousePress(&canvas, Qt::LeftButton, {}, left);
+      moveMouse(canvas, left + QPoint{2 * zoom, zoom}, Qt::LeftButton);
+      QTest::mouseRelease(&canvas, Qt::LeftButton);
+      CHECK(canvas.resizeRect() == Rect{2, 0, 14, 8});
+
+      const auto inside = positionOf(canvas, {8, 4});
+      const auto newZoom = int(std::lround(canvas.zoom()));
+      QTest::mousePress(&canvas, Qt::LeftButton, {}, inside);
+      moveMouse(canvas, inside + QPoint{newZoom, -newZoom}, Qt::LeftButton);
+      QTest::mouseRelease(&canvas, Qt::LeftButton);
+      CHECK(canvas.resizeRect() == Rect{3, -1, 14, 8});
+      CHECK(started.empty());
+    }
+
+    SECTION("shows the result")
+    {
+      canvas.setTiled(false);
+      canvas.setResizeRect({0, 0, 14, 10});
+      CHECK(changed.empty());
+      CHECK(colorAt(canvas, {3, 2}) == QColor{255, 0, 0});
+      // Cut off, so it's paler than the rest
+      CHECK(colorAt(canvas, {15, 5}) != QColor{0, 0, 255});
+      // New, so it's a part of the checkerboard
+      const auto added = colorAt(canvas, {5, 9});
+      CHECK(added.red() == added.blue());
+      CHECK(added != canvas.palette().color(QPalette::Base));
+    }
+
+    SECTION("a large size fits into the view")
+    {
+      canvas.setResizeRect({0, 0, 64, 64});
+      CHECK(canvas.zoom() * 64 < 300);
+    }
+
+    SECTION("ends when the document has the new size")
+    {
+      canvas.setTiled(false);
+      canvas.setResizeRect({3, 2, 10, 4});
+      SECTION("and keeps the pixels where they are")
+      {
+        canvas.setViewState({std::log2(8.0), {8.0, 4.0}, false});
+        const auto oldPosition = positionOf(canvas, {5, 4});
+        document.resize({3, 2, 10, 4});
+        canvas.documentDidChange(document.bounds());
+        CHECK(positionOf(canvas, {2, 2}) == oldPosition);
+      }
+
+      SECTION("and fits the document again")
+      {
+        document.resize({3, 2, 10, 4});
+        canvas.documentDidChange(document.bounds());
+        CHECK(canvas.viewState().fitted);
+        CHECK(canvas.zoom() == Catch::Approx(32.0));
+      }
+
+      CHECK(!canvas.resizing());
+      CHECK(colorAt(canvas, {0, 0}) == QColor{255, 0, 0});
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, positionOf(canvas, {1, 1}));
+      CHECK(started.size() == 1);
+    }
+
+    SECTION("ends with another document")
+    {
+      canvas.setDocument(&document);
+      CHECK(!canvas.resizing());
+    }
+  }
+
   SECTION("keeps plain keys from triggering shortcuts of the map")
   {
     auto plainKey = QKeyEvent{QEvent::ShortcutOverride, Qt::Key_Delete, Qt::NoModifier};

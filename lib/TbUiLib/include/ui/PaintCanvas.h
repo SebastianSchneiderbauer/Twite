@@ -33,6 +33,7 @@
 #include "paint/PaintRect.h"
 #include "paint/PaintSelection.h"
 #include "ui/PaintTexture.h"
+#include "ui/ResizeFrame.h"
 
 #include <optional>
 #include <vector>
@@ -72,6 +73,9 @@ struct BrushPreview
  *
  * A selection can have handles with which the user can stretch and rotate it. The canvas
  * reports the new shape, and expects to be told the shape that it should show.
+ *
+ * While the document is being resized, a frame shows what will remain of it, and the user
+ * can drag the frame instead of drawing.
  */
 class PaintCanvas : public QWidget
 {
@@ -148,6 +152,20 @@ private:
     QPointF start;
   };
   std::optional<HandleDrag> m_handleDrag;
+
+  // The area that a resized document will have, which remains while it fades out
+  paint::PaintRect m_resizeRect;
+  Fade m_resizeFade;
+  Fade m_resizeLabelFade;
+  QSize m_maxDocumentSize;
+
+  struct ResizeDrag
+  {
+    FrameHandle handle;
+    paint::PaintRect rect;
+    QPointF start;
+  };
+  std::optional<ResizeDrag> m_resizeDrag;
 
   std::optional<BrushPreview> m_brushPreview;
 
@@ -237,6 +255,19 @@ public:
   /** Shows what the brush would draw at the pointer. */
   void setBrushPreview(std::optional<BrushPreview> preview);
 
+  /**
+   * Shows a frame around the document with which the user can choose a new size. Strokes
+   * aren't possible until resizing ends. This happens by itself once the document has
+   * another size.
+   */
+  void startResizing(const QSize& maxSize);
+  void stopResizing();
+  bool resizing() const;
+
+  /** The area that the resized document will have, relative to the current one. */
+  const paint::PaintRect& resizeRect() const;
+  void setResizeRect(const paint::PaintRect& rect);
+
   ViewState viewState() const;
 
   /** Shows the given part at once, without moving there. */
@@ -265,6 +296,9 @@ signals:
    */
   void reshapeStarted();
   void reshaped(const tb::paint::SelectionShape& shape);
+
+  /** The user has dragged the frame. */
+  void resizeRectChanged(const tb::paint::PaintRect& rect);
 
   void strokeFinished();
   void strokeCancelled();
@@ -312,6 +346,13 @@ private:
   QPointF imagePosition(const QPointF& position) const;
   void dragHandle(const QPointF& position, Qt::KeyboardModifiers modifiers);
 
+  void changeResizeRect(const paint::PaintRect& rect);
+  void dragResizeFrame(const QPointF& position, Qt::KeyboardModifiers modifiers);
+  void finishResizeDrag();
+  std::optional<FrameHandle> resizeHandleAt(const QPointF& position) const;
+  QRectF contentRect() const;
+  double editingOpacity(const Fade& fade) const;
+
   void updateBrushPixel();
   void updateBrushArea();
 
@@ -320,6 +361,9 @@ private:
   void paintFaceOutline(QPainter& painter) const;
   void paintGrid(QPainter& painter, const QRect& pixels, double opacity) const;
   void paintSelection(QPainter& painter) const;
+  void paintAddedArea(QPainter& painter) const;
+  void paintResizeFrame(QPainter& painter) const;
+  void paintResizeLabel(QPainter& painter, const QRectF& frame) const;
   void paintBrush(QPainter& painter) const;
   void paintMirrorLines(QPainter& painter, const QRect& pixels) const;
 };
