@@ -24,6 +24,7 @@
 #include "kd/reflection_impl.h"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 #include <vector>
 
@@ -414,6 +415,58 @@ TEST_CASE("Texture")
       CHECK(texture.uploadPatches(gl));
       REQUIRE(calls.size() == 1u);
       CHECK(calls[0].mipLevel == 0);
+    }
+
+    SECTION("resize")
+    {
+      using Size = std::array<int, 3>;
+      auto sizes = std::vector<Size>{};
+      gl.onTexImage2D = [&](
+                          GLenum,
+                          const GLint mipLevel,
+                          GLint,
+                          const GLsizei width,
+                          const GLsizei height,
+                          GLint,
+                          GLenum,
+                          GLenum,
+                          const GLvoid*) { sizes.push_back({mipLevel, width, height}); };
+
+      SECTION("an uploaded texture gets new mip levels")
+      {
+        texture.upload(gl);
+        texture.queuePatch(makePatch(0, 3, 3, 1, 1, 10));
+        sizes.clear();
+
+        texture.resize(6, 2);
+        CHECK(texture.sizef() == vm::vec2f{6, 2});
+        CHECK(!texture.needsPatching());
+
+        texture.queuePatch(makePatch(0, 0, 0, 6, 2, 20));
+        texture.queuePatch(makePatch(1, 0, 0, 3, 1, 20));
+        texture.queuePatch(makePatch(0, 5, 1, 1, 1, 30));
+        CHECK(texture.uploadPatches(gl));
+        CHECK(sizes == std::vector<Size>{{0, 6, 2}, {1, 3, 1}});
+        CHECK(calls.size() == 1u);
+
+        // From now on, patches change the texture in place again
+        texture.queuePatch(makePatch(0, 0, 0, 6, 2, 40));
+        CHECK(texture.uploadPatches(gl));
+        CHECK(sizes.size() == 2u);
+        CHECK(calls.size() == 2u);
+      }
+
+      SECTION("a texture that is not uploaded yet becomes transparent")
+      {
+        texture.resize(6, 2);
+        REQUIRE(texture.buffersIfLoaded().size() == 2u);
+        CHECK(texture.buffersIfLoaded()[0].size() == 48u);
+        CHECK(texture.buffersIfLoaded()[1].size() == 12u);
+        CHECK(texture.buffersIfLoaded()[0].data()[47] == 0);
+
+        texture.upload(gl);
+        CHECK(sizes == std::vector<Size>{{0, 6, 2}, {1, 3, 1}});
+      }
     }
 
     SECTION("dropping the texture discards its patches")

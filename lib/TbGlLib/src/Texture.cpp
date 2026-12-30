@@ -28,6 +28,7 @@
 
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <algorithm>
 #include <utility>
 
 namespace tb::gl
@@ -355,6 +356,33 @@ void Texture::queuePatch(TexturePatch patch)
   }
 }
 
+void Texture::resize(const size_t width, const size_t height)
+{
+  contract_pre(!isCompressedFormat(m_format));
+  contract_pre(width > 0);
+  contract_pre(height > 0);
+
+  m_width = width;
+  m_height = height;
+  m_pendingPatches.clear();
+
+  if (auto* loadedState = std::get_if<TextureLoadedState>(&m_state))
+  {
+    for (size_t level = 0; level < loadedState->buffers.size(); ++level)
+    {
+      const auto mipSize = sizeAtMipLevel(m_width, m_height, level);
+      auto buffer =
+        TextureBuffer{bytesPerPixelForFormat(m_format) * mipSize.x() * mipSize.y()};
+      std::fill_n(buffer.data(), buffer.size(), static_cast<unsigned char>(0));
+      loadedState->buffers[level] = std::move(buffer);
+    }
+  }
+  else
+  {
+    m_wasResized = isReady();
+  }
+}
+
 bool Texture::needsPatching() const
 {
   return isReady() && !m_pendingPatches.empty();
@@ -369,6 +397,7 @@ bool Texture::uploadPatches(Gl& gl)
 
   const auto& readyState = std::get<TextureReadyState>(m_state);
   const auto patches = std::exchange(m_pendingPatches, {});
+  const auto wasResized = std::exchange(m_wasResized, false);
 
   setUnpackParameters(gl);
   gl.bindTexture(GL_TEXTURE_2D, readyState.textureId);
@@ -376,7 +405,26 @@ bool Texture::uploadPatches(Gl& gl)
   auto changed = false;
   for (const auto& patch : patches)
   {
-    if (patch.mipLevel < readyState.uploadedMipLevels)
+    if (patch.mipLevel >= readyState.uploadedMipLevels)
+    {
+      continue;
+    }
+
+    const auto mipSize = sizeAtMipLevel(m_width, m_height, patch.mipLevel);
+    if (wasResized && patch.width == mipSize.x() && patch.height == mipSize.y())
+    {
+      gl.texImage2D(
+        GL_TEXTURE_2D,
+        GLint(patch.mipLevel),
+        GL_RGBA,
+        GLsizei(patch.width),
+        GLsizei(patch.height),
+        0,
+        m_format,
+        GL_UNSIGNED_BYTE,
+        reinterpret_cast<const GLvoid*>(patch.buffer.data()));
+    }
+    else
     {
       gl.texSubImage2D(
         GL_TEXTURE_2D,
@@ -388,8 +436,8 @@ bool Texture::uploadPatches(Gl& gl)
         m_format,
         GL_UNSIGNED_BYTE,
         reinterpret_cast<const GLvoid*>(patch.buffer.data()));
-      changed = true;
     }
+    changed = true;
   }
 
   gl.bindTexture(GL_TEXTURE_2D, 0);

@@ -108,6 +108,9 @@ private:
   mutable TextureState m_state;
   std::vector<TexturePatch> m_pendingPatches;
 
+  // Whether the uploaded pixels still have another size
+  bool m_wasResized = false;
+
   kdl_reflect_decl(
     Texture,
     m_width,
@@ -117,7 +120,8 @@ private:
     m_alphaDomain,
     m_embeddedDefaults,
     m_state,
-    m_pendingPatches);
+    m_pendingPatches,
+    m_wasResized);
 
 public:
   Texture(
@@ -179,6 +183,15 @@ public:
    * The texture must not be compressed, and the patch must lie within its mip level.
    */
   void queuePatch(TexturePatch patch);
+
+  /**
+   * Changes the size of this texture and discards its pixels and its pending patches. The
+   * number of mip levels stays the same. Call this right before queueing patches that
+   * cover every mip level. The old pixels are shown until they are uploaded.
+   *
+   * The texture must not be compressed, and the size must be positive.
+   */
+  void resize(size_t width, size_t height);
 
   /**
    * Indicates whether there are patches that can be uploaded now, that is, whether this
