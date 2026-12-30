@@ -33,6 +33,7 @@ target_sources(TbAppLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceToolController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GestureTracker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/GodotMaterial.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/HandleDragTracker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/InputState.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Lasso.cpp
@@ -106,6 +107,7 @@ target_sources(TbAppLib
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FaceTool.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FaceToolController.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/GestureTracker.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/GodotMaterial.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/HandleDragTracker.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/InputState.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Lasso.h

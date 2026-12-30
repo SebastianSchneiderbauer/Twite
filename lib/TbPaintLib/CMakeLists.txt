@@ -52,6 +52,7 @@ target_sources(TbPaintLib
   PUBLIC FILE_SET headers TYPE HEADERS
     BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include
     FILES
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/AnimationSettings.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/FreehandStroke.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/ImportImage.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/paint/PaintDocument.h
