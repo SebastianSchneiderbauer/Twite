@@ -102,6 +102,14 @@ public:
   PaintRect drawRect(
     const PaintRect& rect, const RgbaB& color, const StrokeOptions& options = {});
 
+  /** Fills the largest ellipse that fits into the given rectangle. */
+  PaintRect fillEllipse(
+    const PaintRect& rect, const RgbaB& color, const StrokeOptions& options = {});
+
+  /** Draws the outer pixels of the same ellipse. */
+  PaintRect drawEllipse(
+    const PaintRect& rect, const RgbaB& color, const StrokeOptions& options = {});
+
   /** Replaces the given rectangle with the same pixels of an image of the same size. */
   PaintRect copyFrom(const PaintImage& other, const PaintRect& rect, bool wrap = false);
 

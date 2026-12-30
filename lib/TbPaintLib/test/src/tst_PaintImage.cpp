@@ -395,4 +395,67 @@ TEST_CASE("PaintImage")
   }
 }
 
+TEST_CASE("PaintImage ellipses")
+{
+  const auto Green = RgbaB{0, 255, 0, 255};
+  const auto draw = [&](const PaintRect& rect, const bool filled) {
+    auto image = PaintImage{8, 8};
+    const auto changed =
+      filled ? image.fillEllipse(rect, Green) : image.drawEllipse(rect, Green);
+    CHECK(changed == intersect(rect, image.bounds()));
+
+    auto rows = std::vector<std::string>{};
+    for (auto y = 0; y < image.height(); ++y)
+    {
+      auto& row = rows.emplace_back();
+      for (auto x = 0; x < image.width(); ++x)
+      {
+        row += image.pixel(x, y) == Green ? '#' : '.';
+      }
+    }
+    return rows;
+  };
+  using Rows = std::vector<std::string>;
+
+  CHECK(
+    draw({0, 0, 8, 8}, false)
+    == Rows{
+      "..####..",
+      ".#....#.",
+      "#......#",
+      "#......#",
+      "#......#",
+      "#......#",
+      ".#....#.",
+      "..####.."});
+  CHECK(
+    draw({0, 0, 7, 5}, true)
+    == Rows{
+      ".#####..",
+      "#######.",
+      "#######.",
+      "#######.",
+      ".#####..",
+      "........",
+      "........",
+      "........"});
+  CHECK(
+    draw({1, 1, 5, 5}, false)
+    == Rows{
+      "........",
+      "..###...",
+      ".#...#..",
+      ".#...#..",
+      ".#...#..",
+      "..###...",
+      "........",
+      "........"});
+
+  // Without gaps, whatever the size is
+  CHECK(draw({2, 3, 1, 1}, false)[3] == "..#.....");
+  CHECK(draw({0, 3, 8, 1}, false)[3] == "########");
+  CHECK(draw({0, 3, 8, 2}, true)[4] == draw({0, 3, 8, 2}, true)[3]);
+  CHECK(draw({-4, 0, 8, 8}, true)[3] == "####....");
+}
+
 } // namespace tb::paint

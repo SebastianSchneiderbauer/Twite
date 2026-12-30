@@ -130,6 +130,24 @@ std::vector<PaintRect> pieces(
   return result;
 }
 
+/** How many pixels at each end of a row are outside of an ellipse. */
+int ellipseRowStart(const int width, const int height, const int row)
+{
+  if (row == height / 2 || row == (height - 1) / 2)
+  {
+    // The rows in the middle of a flat ellipse would be too short
+    return 0;
+  }
+
+  const auto radiusX = width / 2.0;
+  const auto radiusY = height / 2.0;
+  const auto y = (row + 0.5 - radiusY) / radiusY;
+  const auto halfLength = radiusX * std::sqrt(std::max(0.0, 1.0 - y * y));
+
+  // The middle of the first pixel must be inside, and at least one pixel remains
+  return std::clamp(int(std::ceil(radiusX - halfLength - 0.5)), 0, (width - 1) / 2);
+}
+
 } // namespace
 
 PaintImage::PaintImage(const int width, const int height)
@@ -299,6 +317,43 @@ PaintRect PaintImage::drawRect(
   changed = merge(changed, fillRect({rect.x, bottom, rect.width, 1}, color, options));
   changed = merge(changed, fillRect({rect.x, rect.y, 1, rect.height}, color, options));
   return merge(changed, fillRect({right, rect.y, 1, rect.height}, color, options));
+}
+
+PaintRect PaintImage::fillEllipse(
+  const PaintRect& rect, const RgbaB& color, const StrokeOptions& options)
+{
+  auto changed = PaintRect{};
+  for (auto row = 0; row < rect.height; ++row)
+  {
+    const auto start = ellipseRowStart(rect.width, rect.height, row);
+    changed = merge(
+      changed,
+      fillRect(
+        {rect.x + start, rect.y + row, rect.width - 2 * start, 1}, color, options));
+  }
+  return changed;
+}
+
+PaintRect PaintImage::drawEllipse(
+  const PaintRect& rect, const RgbaB& color, const StrokeOptions& options)
+{
+  auto changed = PaintRect{};
+  for (auto row = 0; row < rect.height; ++row)
+  {
+    // A row covers its ends, and what sticks out over the row that is further outside
+    const auto start = ellipseRowStart(rect.width, rect.height, row);
+    const auto outerRow = 2 * row < rect.height ? row - 1 : row + 1;
+    const auto outerStart = outerRow >= 0 && outerRow < rect.height
+                              ? ellipseRowStart(rect.width, rect.height, outerRow)
+                              : rect.width;
+    const auto length = std::min(std::max(1, outerStart - start), rect.width - 2 * start);
+    const auto y = rect.y + row;
+    changed = merge(changed, fillRect({rect.x + start, y, length, 1}, color, options));
+    changed = merge(
+      changed,
+      fillRect({rect.x + rect.width - start - length, y, length, 1}, color, options));
+  }
+  return changed;
 }
 
 PaintRect PaintImage::copyFrom(
