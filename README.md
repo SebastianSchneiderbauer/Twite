@@ -10,7 +10,7 @@ Twite is in early development and has no releases yet, so you have to [build it 
 
 Open the texture editor with *View > Toggle Texture Editor*, then select a face or click a texture in the browser.
 
-- **Paint:** pencil (B), eraser (E), line (N), rectangle (R), fill (G), select (S) and eyedropper (I), with a palette of the texture's colours, a pixel grid and zoom. Brushes have a size and an opacity, and the canvas shows what they will cover.
+- **Paint:** pencil (B), eraser (E), line (N), rectangle (R), ellipse (O), fill (G), select (S) and eyedropper (I), with a palette of the texture's colours, a pixel grid and zoom. Brushes have a size and an opacity, and the canvas shows what they will cover. Noise (D) adds dirt, shade (H) makes pixels one step lighter or darker, blur (U) softens, and a panel (C) makes shades between two colours.
 - **Select:** move, stretch, rotate, flip, copy and paste the selected pixels. Hold Shift to add to the selection. While there is one, all tools only draw inside of it.
 - **Tabs:** each open texture has a tab with its own undo history. Selecting a brush opens the textures of all its faces. Lock the tabs to keep the current texture in view while you select other things. The + tab creates or imports a texture.
 - **Layers:** the *Layers* button (L) shows them. Add, hide, rename, reorder and merge layers, and set their opacity. A texture with layers keeps them in an OpenRaster file (`textures_src/<name>.ora`), the open format that Krita and GIMP use too.
