@@ -31,6 +31,9 @@
 namespace tb::ui
 {
 
+/** Many graphics cards cannot show larger images. */
+constexpr auto MaxStripWidth = 16384;
+
 /** What a Godot material needs to play an animated texture. */
 struct GodotMaterial
 {

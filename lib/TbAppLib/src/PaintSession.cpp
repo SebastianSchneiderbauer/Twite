@@ -26,6 +26,7 @@
 #include "gl/Material.h"
 #include "gl/Texture.h"
 #include "gl/TextureResource.h"
+#include "img/DecodeImage.h"
 #include "img/EncodeImage.h"
 #include "img/Image.h"
 #include "mdl/AssetManager.h"
@@ -35,11 +36,13 @@
 #include "mdl/Map_Assets.h"
 #include "mdl/MaterialManager.h"
 #include "mdl/SaveTexture.h"
+#include "ui/GodotMaterial.h"
 #include "ui/MapDocument.h"
 #include "ui/OpenRaster.h"
 #include "ui/PaintTexture.h"
 
 #include "kd/contracts.h"
+#include "kd/path_utils.h"
 #include "kd/result.h"
 #include "kd/string_format.h"
 
@@ -61,10 +64,129 @@ img::Image flattenedImage(const paint::PaintDocument& document)
     alphaDomain(document, document.bounds())};
 }
 
+/** All frames side by side. */
+img::Image makeStrip(const paint::PaintDocument& document)
+{
+  constexpr auto PixelSize = size_t(4);
+  const auto rowSize = size_t(document.width()) * PixelSize;
+  const auto height = size_t(document.height());
+  const auto frameCount = document.frameCount();
+
+  auto pixels = std::vector<unsigned char>(rowSize * frameCount * height);
+  for (size_t frame = 0; frame < frameCount; ++frame)
+  {
+    const auto framePixels = document.flatten(document.bounds(), frame);
+    for (size_t y = 0; y < height; ++y)
+    {
+      std::copy_n(
+        framePixels.data() + y * rowSize,
+        rowSize,
+        pixels.data() + (y * frameCount + frame) * rowSize);
+    }
+  }
+  return {
+    size_t(document.width()) * frameCount,
+    height,
+    std::move(pixels),
+    alphaDomain(document)};
+}
+
+/** Returns nothing if the strip doesn't consist of whole frames of the given size. */
+std::vector<paint::PaintImage> splitStrip(
+  const img::Image& strip, const paint::PaintRect& bounds)
+{
+  constexpr auto PixelSize = size_t(4);
+  const auto width = size_t(bounds.width);
+  const auto height = size_t(bounds.height);
+  if (strip.height != height || strip.width == 0 || strip.width % width != 0)
+  {
+    return {};
+  }
+
+  auto result = std::vector<paint::PaintImage>{};
+  for (size_t x = 0; x < strip.width; x += width)
+  {
+    auto pixels = std::vector<unsigned char>{};
+    pixels.reserve(width * height * PixelSize);
+    for (size_t y = 0; y < height; ++y)
+    {
+      const auto* row = strip.pixels.data() + (y * strip.width + x) * PixelSize;
+      pixels.insert(pixels.end(), row, row + width * PixelSize);
+    }
+    result.emplace_back(bounds.width, bounds.height, pixels);
+  }
+  return result;
+}
+
+std::filesystem::path godotMaterialPath(const std::filesystem::path& texturePath)
+{
+  auto result = texturePath;
+  return result.replace_extension(".tres");
+}
+
+/** Where Godot keeps how it imports an image. */
+std::filesystem::path importSettingsPath(const std::filesystem::path& path)
+{
+  return kdl::path_add_extension(path, ".import");
+}
+
+bool fileExists(const std::filesystem::path& path)
+{
+  return fs::Disk::pathInfo(path) == fs::PathInfo::File;
+}
+
+Result<std::string> readFile(const std::filesystem::path& path)
+{
+  return fs::Disk::openFile(path) | kdl::transform([](const auto& file) {
+           return std::string{file->reader().buffer().stringView()};
+         });
+}
+
+Result<void> saveIfMissing(const std::filesystem::path& path, const std::string& contents)
+{
+  return fileExists(path) ? Result<void>{kdl::void_success}
+                          : mdl::saveFile(path, contents);
+}
+
+Result<void> deleteIfExists(const std::filesystem::path& path)
+{
+  return fileExists(path) ? fs::Disk::deleteFile(path) | kdl::transform([](auto) {})
+                          : Result<void>{kdl::void_success};
+}
+
+Result<void> checkFrameCount(const paint::PaintDocument& document)
+{
+  if (document.frameCount() * size_t(document.width()) > size_t(MaxStripWidth))
+  {
+    return Error{
+      fmt::format("All frames together must not be wider than {} pixels", MaxStripWidth)};
+  }
+  return kdl::void_success;
+}
+
+Result<void> saveLayerFile(
+  const std::filesystem::path& path, const paint::PaintDocument& document)
+{
+  return encodeOpenRaster(document) | kdl::and_then([&](const auto& data) {
+           return fs::Disk::createDirectory(path.parent_path())
+                  | kdl::and_then([&](auto) { return mdl::saveFile(path, data); });
+         });
+}
+
 bool haveSamePixels(const paint::PaintDocument& lhs, const paint::PaintDocument& rhs)
 {
-  return lhs.bounds() == rhs.bounds()
-         && lhs.flatten(lhs.bounds()) == rhs.flatten(rhs.bounds());
+  if (lhs.bounds() != rhs.bounds() || lhs.frameCount() != rhs.frameCount())
+  {
+    return false;
+  }
+  for (size_t frame = 0; frame < lhs.frameCount(); ++frame)
+  {
+    if (lhs.flatten(lhs.bounds(), frame) != rhs.flatten(rhs.bounds(), frame))
+    {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Whether a texture file cannot hold everything that the document contains. */
@@ -86,7 +208,8 @@ bool canShow(const gl::Texture& texture, const paint::PaintDocument& document)
 void updateAlphaDomain(
   gl::Texture& texture,
   const paint::PaintDocument& document,
-  const paint::PaintRect& rect)
+  const paint::PaintRect& rect,
+  const size_t frame)
 {
   if (gl::bytesPerPixelForFormat(texture.format()) != 4)
   {
@@ -95,13 +218,14 @@ void updateAlphaDomain(
 
   if (!document.strokeActive())
   {
-    texture.setAlphaDomain(alphaDomain(document, document.bounds()));
+    texture.setAlphaDomain(alphaDomain(document, document.bounds(), frame));
   }
   else if (!rect.empty())
   {
     // Checking all pixels during a stroke could be slow, so this can only add
     // transparency
-    texture.setAlphaDomain(std::max(texture.alphaDomain(), alphaDomain(document, rect)));
+    texture.setAlphaDomain(
+      std::max(texture.alphaDomain(), alphaDomain(document, rect, frame)));
   }
 }
 
@@ -138,7 +262,8 @@ Result<const paint::PaintDocument*> PaintSession::open(const std::string& materi
                std::move(loaded.document),
                material->textureResource().id(),
                std::move(loaded.fileStamp),
-               std::move(loaded.layerFileStamp)));
+               std::move(loaded.layerFileStamp),
+               std::move(loaded.animationStamps)));
            return static_cast<const paint::PaintDocument*>(&it->second->document);
          });
 }
@@ -195,6 +320,15 @@ Result<void> PaintSession::checkSavable(const std::string& materialName) const
            });
 }
 
+Result<void> PaintSession::checkAnimatable(const std::string& materialName) const
+{
+  return checkSavable(materialName) | kdl::and_then([&]() {
+           return m_document.map().assetManager().textureFilePath(materialName);
+         })
+         | kdl::and_then([&](const auto& path) { return animationFiles(path); })
+         | kdl::transform([](const auto&) {});
+}
+
 bool PaintSession::fileWasChanged(const std::string& materialName) const
 {
   const auto it = m_entries.find(kdl::str_to_lower(materialName));
@@ -205,6 +339,18 @@ bool PaintSession::fileWasChanged(const std::string& materialName) const
   if (stamp && stamp != entry.fileStamp)
   {
     return true;
+  }
+
+  if (entry.animationStamps || entry.document.animation())
+  {
+    const auto oldStamps = entry.animationStamps.value_or(AnimationStamps{});
+    const auto newStamps = animationStamps(materialName);
+    if (
+      (newStamps.material && newStamps.material != oldStamps.material)
+      || (newStamps.strip && newStamps.strip != oldStamps.strip))
+    {
+      return true;
+    }
   }
 
   const auto layerStamp = layerFileStamp(materialName);
@@ -231,6 +377,11 @@ Result<void> PaintSession::save(const std::string& materialName)
                paintDocument,
                entry.layerFileStamp || needsLayerFile(paintDocument));
            })
+         | kdl::and_then([&]() {
+             return entry.animationStamps && !paintDocument.animation()
+                      ? deleteAnimation(materialName)
+                      : Result<void>{kdl::void_success};
+           })
          | kdl::transform([&]() {
              // The map views show these pixels already, so nothing has to be reloaded
              entry.fileStamp = fileStamp(materialName);
@@ -238,6 +389,9 @@ Result<void> PaintSession::save(const std::string& materialName)
              {
                entry.layerFileStamp = layerFileStamp(materialName);
              }
+             entry.animationStamps = paintDocument.animation()
+                                       ? std::optional{animationStamps(materialName)}
+                                       : std::nullopt;
              paintDocument.markAsSaved();
              paintDocumentDidChangeNotifier(paintDocument, paint::PaintRect{});
            });
@@ -264,6 +418,8 @@ Result<void> PaintSession::fork(
                       entry.document = std::move(original.document);
                       entry.fileStamp = std::move(original.fileStamp);
                       entry.layerFileStamp = std::move(original.layerFileStamp);
+                      entry.animationStamps = std::move(original.animationStamps);
+                      entry.shownFrame = {};
                       updateTexture(materialName, entry, entry.document.bounds());
                       paintDocumentDidChangeNotifier(
                         entry.document, entry.document.bounds());
@@ -274,9 +430,17 @@ Result<void> PaintSession::fork(
          | kdl::transform([&]() {
              // The new material must exist before its files can be found
              const auto newIt = m_entries.find(kdl::str_to_lower(newMaterialName));
-             if (newIt != m_entries.end() && needsLayerFile(newIt->second->document))
+             if (newIt != m_entries.end())
              {
-               newIt->second->layerFileStamp = layerFileStamp(newMaterialName);
+               auto& newEntry = *newIt->second;
+               if (needsLayerFile(newEntry.document))
+               {
+                 newEntry.layerFileStamp = layerFileStamp(newMaterialName);
+               }
+               if (newEntry.document.animation())
+               {
+                 newEntry.animationStamps = animationStamps(newMaterialName);
+               }
              }
            });
 }
@@ -317,9 +481,26 @@ paint::PaintRect PaintSession::edit(
 
   auto& entry = *it->second;
   const auto rect = edit(entry.document);
+  entry.shownFrame.frame =
+    std::min(entry.shownFrame.frame, entry.document.frameCount() - 1);
   updateTexture(materialName, entry, rect);
   paintDocumentDidChangeNotifier(entry.document, rect);
   return rect;
+}
+
+void PaintSession::show(const std::string& materialName, const ShownFrame& shownFrame)
+{
+  const auto it = m_entries.find(kdl::str_to_lower(materialName));
+  contract_pre(it != m_entries.end());
+
+  auto& entry = *it->second;
+  contract_pre(shownFrame.frame < entry.document.frameCount());
+
+  if (entry.shownFrame != shownFrame)
+  {
+    entry.shownFrame = shownFrame;
+    updateTexture(materialName, entry, entry.document.bounds());
+  }
 }
 
 std::filesystem::path PaintSession::layerFilePath(
@@ -334,16 +515,123 @@ Result<void> PaintSession::saveFiles(
   const paint::PaintDocument& document,
   const bool saveLayers) const
 {
-  // The layers come first because they contain everything if the second step fails
-  const auto layerPath = layerFilePath(texturePath);
-  return (saveLayers ? encodeOpenRaster(document) | kdl::and_then([&](const auto& data) {
-                         return fs::Disk::createDirectory(layerPath.parent_path())
-                                | kdl::and_then(
-                                  [&](auto) { return mdl::saveFile(layerPath, data); });
-                       })
-                     : Result<void>{kdl::void_success})
+  // Checked first, so that nothing is written if the animation cannot be saved
+  using Animation = std::optional<AnimationFiles>;
+  return (document.animation()
+            ? checkFrameCount(document) | kdl::and_then([&]() {
+                return animationFiles(texturePath);
+              }) | kdl::transform([](auto files) { return Animation{std::move(files)}; })
+            : Result<Animation>{Animation{}})
+         | kdl::and_then([&](const auto& animation) {
+             return saveFiles(texturePath, document, saveLayers, animation);
+           });
+}
+
+Result<void> PaintSession::saveFiles(
+  const std::filesystem::path& texturePath,
+  const paint::PaintDocument& document,
+  const bool saveLayers,
+  const std::optional<AnimationFiles>& animation) const
+{
+  // The layers come first because they contain everything if another step fails. The
+  // material comes last, so that Godot never finds one whose files are missing.
+  const auto noChange = Result<void>{kdl::void_success};
+  return (saveLayers ? saveLayerFile(layerFilePath(texturePath), document) : noChange)
          | kdl::and_then(
-           [&]() { return mdl::saveTexture(texturePath, flattenedImage(document)); });
+           [&]() { return animation ? saveStrip(*animation, document) : noChange; })
+         | kdl::and_then(
+           [&]() { return mdl::saveTexture(texturePath, flattenedImage(document)); })
+         | kdl::and_then(
+           [&]() { return animation ? saveMaterial(*animation, document) : noChange; });
+}
+
+Result<PaintSession::AnimationFiles> PaintSession::animationFiles(
+  const std::filesystem::path& texturePath) const
+{
+  const auto project = findGodotProject(texturePath);
+  if (!project)
+  {
+    return Error{"This texture isn't in a Godot project."};
+  }
+
+  auto paths = animationPaths(
+    texturePath, m_document.map().gameInfo().gameConfig.materialConfig.root);
+  if (!paths)
+  {
+    return Error{"This texture isn't in the texture folder of the game."};
+  }
+
+  auto result = AnimationFiles{
+    *project,
+    godotMaterialPath(texturePath),
+    std::move(paths->folder),
+    std::move(paths->strip),
+    ""};
+  if (fs::Disk::pathInfo(result.material) == fs::PathInfo::Unknown)
+  {
+    return result;
+  }
+  return readFile(result.material)
+         | kdl::and_then([&](const auto& contents) -> Result<AnimationFiles> {
+             auto material = readGodotMaterial(contents);
+             if (!material)
+             {
+               return Error{"This texture has its own Godot material."};
+             }
+             result.materialUid = std::move(material->uid);
+             return result;
+           });
+}
+
+Result<void> PaintSession::saveStrip(
+  const AnimationFiles& files, const paint::PaintDocument& document) const
+{
+  const auto domain = alphaDomain(document);
+  return fs::Disk::createDirectory(files.strip.parent_path()) | kdl::and_then([&](auto) {
+           return saveIfMissing(
+             files.folder / godotShaderName(domain), godotShader(domain));
+         })
+         | kdl::and_then([&]() {
+             return saveIfMissing(
+               importSettingsPath(files.strip), godotStripImportSettings());
+           })
+         | kdl::and_then(
+           [&]() { return mdl::saveTexture(files.strip, makeStrip(document)); });
+}
+
+Result<void> PaintSession::saveMaterial(
+  const AnimationFiles& files, const paint::PaintDocument& document) const
+{
+  const auto domain = alphaDomain(document);
+  return mdl::saveFile(
+    files.material,
+    writeGodotMaterial({
+      godotResourcePath(files.project, files.folder / godotShaderName(domain)),
+      godotResourcePath(files.project, files.strip),
+      document.frameCount(),
+      *document.animation(),
+      domain != img::ImageAlphaDomain::Opaque,
+      files.materialUid,
+    }));
+}
+
+Result<void> PaintSession::deleteAnimation(const std::string& materialName) const
+{
+  const auto files =
+    m_document.map().assetManager().textureFilePath(materialName)
+    | kdl::and_then([&](const auto& path) { return animationFiles(path); })
+    | kdl::transform([](auto result) { return std::optional{std::move(result)}; })
+    | kdl::value_or(std::optional<AnimationFiles>{});
+  if (!files)
+  {
+    // The material was replaced by one that isn't ours
+    return kdl::void_success;
+  }
+
+  return deleteIfExists(files->material)
+         | kdl::and_then([&]() { return deleteIfExists(files->strip); })
+         | kdl::and_then(
+           [&]() { return deleteIfExists(importSettingsPath(files->strip)); });
 }
 
 Result<void> PaintSession::saveNewTexture(
@@ -376,10 +664,23 @@ Result<PaintSession::LoadedDocument> PaintSession::loadPaintDocument(
   // Taken first so that a change while loading isn't missed
   auto stamp = fileStamp(materialName);
   auto layerStamp = layerFileStamp(materialName);
+  auto newAnimationStamps = std::optional{animationStamps(materialName)};
   return m_document.map().assetManager().loadTexture(materialName)
          | kdl::and_then([](const auto& texture) { return makePaintImage(texture); })
          | kdl::transform([&](auto image) {
-             auto textureDocument = paint::PaintDocument{std::move(image)};
+             const auto settings = loadAnimationSettings(materialName);
+             if (!settings)
+             {
+               newAnimationStamps = std::nullopt;
+             }
+
+             auto textureLayers = std::vector<paint::PaintLayer>{};
+             textureLayers.emplace_back(
+               paint::PaintDocument::DefaultLayerName,
+               settings ? loadFrames(materialName, std::move(image))
+                        : std::vector{std::move(image)});
+             auto textureDocument =
+               paint::PaintDocument{std::move(textureLayers), settings};
              if (layerStamp)
              {
                if (
@@ -387,12 +688,76 @@ Result<PaintSession::LoadedDocument> PaintSession::loadPaintDocument(
                    loadLayers(materialName, layerStamp->path, textureDocument))
                {
                  return LoadedDocument{
-                   std::move(*layers), std::move(stamp), std::move(layerStamp)};
+                   paint::PaintDocument{layers->layers(), settings},
+                   std::move(stamp),
+                   std::move(layerStamp),
+                   std::move(newAnimationStamps)};
                }
              }
              return LoadedDocument{
-               std::move(textureDocument), std::move(stamp), std::nullopt};
+               std::move(textureDocument),
+               std::move(stamp),
+               std::nullopt,
+               std::move(newAnimationStamps)};
            });
+}
+
+std::optional<paint::AnimationSettings> PaintSession::loadAnimationSettings(
+  const std::string& materialName) const
+{
+  return m_document.map().assetManager().textureFilePath(materialName)
+         | kdl::and_then([](const auto& path) {
+             const auto materialPath = godotMaterialPath(path);
+             return fileExists(materialPath) ? readFile(materialPath)
+                                             : Result<std::string>{std::string{}};
+           })
+         | kdl::transform([](const auto& contents) {
+             const auto material = readGodotMaterial(contents);
+             return material ? std::optional{material->settings} : std::nullopt;
+           })
+         | kdl::value_or(std::optional<paint::AnimationSettings>{});
+}
+
+std::vector<paint::PaintImage> PaintSession::loadFrames(
+  const std::string& materialName, paint::PaintImage image) const
+{
+  const auto warn = [&](const auto& reason) {
+    m_document.logger().warn() << fmt::format(
+      "Texture '{}' opens with its first frame only: {}", materialName, reason);
+  };
+
+  auto frames =
+    m_document.map().assetManager().textureFilePath(materialName)
+    | kdl::and_then([&](const auto& path) { return animationFiles(path); })
+    | kdl::and_then([](const auto& files) { return readFile(files.strip); })
+    | kdl::and_then([](const auto& contents) {
+        return img::decodeImage(
+          reinterpret_cast<const unsigned char*>(contents.data()), contents.size());
+      })
+    | kdl::transform([&](const auto& strip) {
+        auto result = splitStrip(strip, image.bounds());
+        if (result.empty())
+        {
+          warn("The image with all frames doesn't fit its size");
+        }
+        return result;
+      })
+    | kdl::transform_error([&](const auto& e) {
+        warn(e.msg);
+        return std::vector<paint::PaintImage>{};
+      })
+    | kdl::value();
+
+  // The texture wins if it differs from its frame
+  if (frames.empty())
+  {
+    frames.push_back(std::move(image));
+  }
+  else
+  {
+    frames.front() = std::move(image);
+  }
+  return frames;
 }
 
 std::optional<paint::PaintDocument> PaintSession::loadLayers(
@@ -444,6 +809,20 @@ std::optional<fs::DiskFileStamp> PaintSession::layerFileStamp(
          | kdl::value_or(std::optional<fs::DiskFileStamp>{});
 }
 
+PaintSession::AnimationStamps PaintSession::animationStamps(
+  const std::string& materialName) const
+{
+  return m_document.map().assetManager().textureFilePath(materialName)
+         | kdl::transform([&](const auto& path) {
+             const auto paths = animationPaths(
+               path, m_document.map().gameInfo().gameConfig.materialConfig.root);
+             return AnimationStamps{
+               fs::Disk::fileStamp(godotMaterialPath(path)),
+               paths ? fs::Disk::fileStamp(paths->strip) : std::nullopt};
+           })
+         | kdl::value_or(AnimationStamps{});
+}
+
 void PaintSession::updateTexture(
   const std::string& materialName, Entry& entry, const paint::PaintRect& rect)
 {
@@ -465,11 +844,15 @@ void PaintSession::updateTexture(
     && canShow(*texture, entry.document))
   {
     for (auto& patch : makeTexturePatches(
-           entry.document, rect, texture->format(), texture->mipLevelCount()))
+           entry.document,
+           rect,
+           texture->format(),
+           texture->mipLevelCount(),
+           entry.shownFrame))
     {
       texture->queuePatch(std::move(patch));
     }
-    updateAlphaDomain(*texture, entry.document, rect);
+    updateAlphaDomain(*texture, entry.document, rect, entry.shownFrame.frame);
   }
 }
 
@@ -490,12 +873,14 @@ void PaintSession::updateReplacedTextures()
     {
       loadPaintDocument(materialName) | kdl::transform([&](auto loaded) {
         entry->fileStamp = std::move(loaded.fileStamp);
+        entry->animationStamps = std::move(loaded.animationStamps);
 
         // Other layers can look the same. They are not worth losing the undo history, but
         // keeping the old stamp makes sure that saving doesn't silently replace them.
         const auto hasHistory = entry->document.canUndo() || entry->document.canRedo();
         if (
           haveSamePixels(loaded.document, entry->document)
+          && loaded.document.animation() == entry->document.animation()
           && (hasHistory || loaded.layerFileStamp == entry->layerFileStamp))
         {
           return;
@@ -503,11 +888,18 @@ void PaintSession::updateReplacedTextures()
 
         entry->document = std::move(loaded.document);
         entry->layerFileStamp = std::move(loaded.layerFileStamp);
+        entry->shownFrame = {};
         paintDocumentDidChangeNotifier(entry->document, entry->document.bounds());
       }) | kdl::transform_error([&](const auto& e) {
         m_document.logger().error() << fmt::format(
           "Could not reload texture '{}' for painting: {}", materialName, e.msg);
       });
+
+      if (entry->shownFrame != ShownFrame{})
+      {
+        // The file shows the first frame
+        updateTexture(materialName, *entry, entry->document.bounds());
+      }
     }
     else if (canShow(*texture, entry->document))
     {

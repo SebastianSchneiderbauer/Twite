@@ -43,6 +43,33 @@ namespace tb::ui
  */
 Result<paint::PaintImage> makePaintImage(const gl::Texture& texture);
 
+/** What an animated texture looks like at some point in time. */
+struct ShownFrame
+{
+  size_t frame = 0;
+
+  // How many pixels the texture has moved to the right and down
+  int scrollX = 0;
+  int scrollY = 0;
+
+  bool operator==(const ShownFrame& other) const = default;
+};
+
+/**
+ * Like PaintDocument::flatten, but the pixels have moved, and those that leave the
+ * document on one side come back on the other.
+ */
+std::vector<unsigned char> flatten(
+  const paint::PaintDocument& document,
+  const paint::PaintRect& rect,
+  const ShownFrame& shownFrame);
+
+/** The part of the shown document that changes if the given rectangle changes. */
+paint::PaintRect shownRect(
+  const paint::PaintDocument& document,
+  const paint::PaintRect& rect,
+  const ShownFrame& shownFrame);
+
 /**
  * Creates one patch per mip level from the given rectangle of a paint document, for a
  * texture of the same size with the given format and number of mip levels.
@@ -54,10 +81,14 @@ std::vector<gl::TexturePatch> makeTexturePatches(
   const paint::PaintDocument& document,
   const paint::PaintRect& rect,
   GLenum format,
-  size_t mipLevelCount);
+  size_t mipLevelCount,
+  const ShownFrame& shownFrame = {});
 
 /** Classifies the transparency of a rectangle that lies within the paint document. */
 img::ImageAlphaDomain alphaDomain(
-  const paint::PaintDocument& document, const paint::PaintRect& rect);
+  const paint::PaintDocument& document, const paint::PaintRect& rect, size_t frame = 0);
+
+/** Classifies the transparency of all frames together. */
+img::ImageAlphaDomain alphaDomain(const paint::PaintDocument& document);
 
 } // namespace tb::ui

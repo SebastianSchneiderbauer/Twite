@@ -23,6 +23,8 @@
 #include "gl/ResourceManager.h"
 #include "gl/TestUtils.h"
 #include "gl/Texture.h"
+#include "img/DecodeImage.h"
+#include "img/Image.h"
 #include "mdl/AssetManager.h"
 #include "mdl/EnvironmentConfig.h"
 #include "mdl/GameConfigFixture.h"
@@ -32,6 +34,7 @@
 #include "mdl/MaterialManager.h"
 #include "mdl/TestUtils.h"
 #include "paint/PaintDocument.h"
+#include "ui/GodotMaterial.h"
 #include "ui/MapDocument.h"
 #include "ui/OpenRaster.h"
 #include "ui/PaintSession.h"
@@ -677,6 +680,304 @@ TEST_CASE("PaintSession")
       std::filesystem::remove(env.dir() / "textures/wall.tga");
       CHECK(session.save("wall").is_error());
       CHECK(session.isModified("wall"));
+    }
+  }
+
+  SECTION("animation")
+  {
+    const auto materialFile = "textures/wall.tres";
+    const auto stripFile = "textures_anim/wall.png";
+    const auto settings = paint::AnimationSettings{4.0, 0.0, 16.0, 0.5};
+    const auto foreignMaterial =
+      std::string{"[gd_resource type=\"StandardMaterial3D\" format=3]\n\n[resource]\n"};
+
+    const auto animate = [&](paint::PaintDocument& paintDocument) {
+      return paintDocument.setAnimation(settings);
+    };
+    const auto addRedFrame = [](paint::PaintDocument& paintDocument) {
+      const auto rect = paintDocument.duplicateFrame(0);
+      paintDocument.beginStroke(0, 1);
+      paintDocument.draw([](auto& image) { return image.fillRect(image.bounds(), Red); });
+      paintDocument.endStroke();
+      return rect;
+    };
+    const auto framePixel = [](const auto& paintDocument, const size_t frame) {
+      const auto pixels = paintDocument.flatten({0, 0, 1, 1}, frame);
+      return RgbaB{pixels[0], pixels[1], pixels[2], pixels[3]};
+    };
+    const auto openInOtherSession = [&](const auto& name, const auto& check) {
+      auto otherSession = PaintSession{*document};
+      check(*(otherSession.open(name) | kdl::value()));
+    };
+
+    processResources();
+
+    SECTION("needs a Godot project")
+    {
+      REQUIRE(session.open("wall").is_success());
+      CHECK(session.checkAnimatable("wall").is_error());
+
+      session.edit("wall", animate);
+      CHECK(session.save("wall").is_error());
+      CHECK(session.isModified("wall"));
+      CHECK(!env.directoryExists("textures_anim"));
+    }
+
+    env.createFile("project.godot", "");
+
+    SECTION("never touches the materials of others")
+    {
+      env.createFile(materialFile, foreignMaterial);
+      REQUIRE(session.open("wall").is_success());
+      CHECK(session.document("wall")->animation() == std::nullopt);
+      CHECK(session.checkAnimatable("wall").is_error());
+
+      session.edit("wall", paintPixel(0, 0, Red));
+      CHECK(!session.fileWasChanged("wall"));
+      CHECK(session.save("wall").is_success());
+
+      session.edit("wall", animate);
+      CHECK(session.save("wall").is_error());
+      session.edit("wall", undo);
+      CHECK(session.save("wall").is_success());
+      CHECK(env.loadFile(materialFile) == foreignMaterial);
+    }
+
+    SECTION("replaced by the material of someone else")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", animate);
+      REQUIRE(session.save("wall").is_success());
+
+      env.createFileAtomically(materialFile, foreignMaterial);
+      CHECK(session.fileWasChanged("wall"));
+      CHECK(session.save("wall").is_error());
+
+      session.edit(
+        "wall", [](auto& paintDocument) { return paintDocument.removeAnimation(); });
+      CHECK(session.save("wall").is_success());
+      CHECK(env.loadFile(materialFile) == foreignMaterial);
+    }
+
+    SECTION("refuses strips that are too wide")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", animate);
+      session.edit("wall", [](auto& paintDocument) {
+        while (paintDocument.frameCount() * 8 <= size_t(MaxStripWidth))
+        {
+          paintDocument.addFrame(0);
+        }
+        return paintDocument.bounds();
+      });
+      CHECK(session.save("wall").is_error());
+      session.edit("wall", undo);
+      CHECK(session.save("wall").is_success());
+    }
+
+    SECTION("saved files")
+    {
+      REQUIRE(session.open("wall").is_success());
+      REQUIRE(session.checkAnimatable("wall").is_success());
+      session.edit("wall", animate);
+      session.edit("wall", addRedFrame);
+      REQUIRE(session.save("wall").is_success());
+      CHECK(!session.isModified("wall"));
+      CHECK(!session.fileWasChanged("wall"));
+
+      SECTION("contain everything for Godot")
+      {
+        const auto contents = env.loadBinaryFile(stripFile);
+        const auto strip =
+          img::decodeImage(
+            reinterpret_cast<const unsigned char*>(contents.data()), contents.size())
+          | kdl::value();
+        CHECK(strip.width == 16);
+        CHECK(strip.height == 4);
+        // blue, then red
+        CHECK(strip.pixels[7 * 4 + 2] == 255);
+        CHECK(strip.pixels[8 * 4] == 255);
+
+        // the texture itself is only the first frame
+        CHECK(env.loadBinaryFile("textures/wall.tga")[12] == 8);
+        CHECK(env.fileExists("textures_anim/twite_solid.gdshader"));
+        CHECK(
+          env.loadFile("textures_anim/wall.png.import") == godotStripImportSettings());
+        CHECK(!env.fileExists("textures_src/wall.ora"));
+
+        const auto material = env.loadFile(materialFile);
+        CHECK(
+          material.find("res://textures_anim/twite_solid.gdshader") != std::string::npos);
+        CHECK(material.find("res://textures_anim/wall.png") != std::string::npos);
+        CHECK(readGodotMaterial(material)->frameCount == 2);
+      }
+
+      SECTION("can be opened again")
+      {
+        openInOtherSession("wall", [&](const auto& paintDocument) {
+          CHECK(paintDocument.animation() == settings);
+          REQUIRE(paintDocument.frameCount() == 2);
+          CHECK(framePixel(paintDocument, 0) == Blue);
+          CHECK(framePixel(paintDocument, 1) == Red);
+          CHECK(!paintDocument.isModified());
+        });
+      }
+
+      SECTION("keep what Godot has added")
+      {
+        env.createFile("textures_anim/wall.png.import", "by Godot");
+        env.createFile("textures_anim/twite_solid.gdshader", "by the user");
+        auto material = env.loadFile(materialFile);
+        material.replace(material.find("format=3"), 8, "format=3 uid=\"uid://abc\"");
+        env.createFileAtomically(materialFile, material);
+        CHECK(session.fileWasChanged("wall"));
+
+        session.edit("wall", undo);
+        REQUIRE(session.save("wall").is_success());
+        CHECK(env.loadFile("textures_anim/wall.png.import") == "by Godot");
+        CHECK(env.loadFile("textures_anim/twite_solid.gdshader") == "by the user");
+        CHECK(readGodotMaterial(env.loadFile(materialFile))->uid == "uid://abc");
+      }
+
+      SECTION("use another shader once something is transparent")
+      {
+        session.edit("wall", [](auto& paintDocument) {
+          paintDocument.beginStroke(0, 1);
+          paintDocument.draw(
+            [](auto& image) { return image.setPixel(0, 0, RgbaB{0, 0, 0, 0}); });
+          paintDocument.endStroke();
+          return paintDocument.bounds();
+        });
+        REQUIRE(session.save("wall").is_success());
+        CHECK(env.fileExists("textures_anim/twite_cutout.gdshader"));
+        CHECK(
+          env.loadFile(materialFile).find("twite_cutout.gdshader") != std::string::npos);
+        CHECK(env.loadFile(materialFile).find("next_pass") != std::string::npos);
+      }
+
+      SECTION("are deleted together with the animation")
+      {
+        session.edit(
+          "wall", [](auto& paintDocument) { return paintDocument.removeAnimation(); });
+        REQUIRE(session.save("wall").is_success());
+        CHECK(!env.fileExists(materialFile));
+        CHECK(!env.fileExists(stripFile));
+        CHECK(!env.fileExists("textures_anim/wall.png.import"));
+        CHECK(env.fileExists("textures_anim/twite_solid.gdshader"));
+        CHECK(!session.fileWasChanged("wall"));
+
+        session.edit("wall", undo);
+        REQUIRE(session.save("wall").is_success());
+        CHECK(env.fileExists(materialFile));
+        CHECK(env.fileExists(stripFile));
+      }
+
+      SECTION("settings that were changed in Godot")
+      {
+        auto material = env.loadFile(materialFile);
+        material.replace(material.find("fps = 4.0"), 9, "fps = 2.5");
+        env.createFileAtomically(materialFile, material);
+        CHECK(session.fileWasChanged("wall"));
+
+        mdl::reloadAssets(document->map());
+        processResources();
+        CHECK(session.document("wall")->animation()->framesPerSecond == 2.5);
+        CHECK(session.document("wall")->frameCount() == 2);
+        CHECK(!session.fileWasChanged("wall"));
+      }
+
+      SECTION("a texture that differs from the first frame wins")
+      {
+        env.createFileAtomically("textures/wall.tga", makeTga(8, 4, Green));
+        mdl::reloadAssets(document->map());
+        processResources();
+        CHECK(framePixel(*session.document("wall"), 0) == Green);
+        CHECK(framePixel(*session.document("wall"), 1) == Red);
+      }
+
+      SECTION("a strip that is missing or doesn't fit leaves the first frame")
+      {
+        if (GENERATE(true, false))
+        {
+          env.remove(stripFile);
+        }
+        else
+        {
+          env.createFileAtomically("textures/wall.tga", makeTga(4, 8, Blue));
+          mdl::reloadAssets(document->map());
+          processResources();
+        }
+        openInOtherSession("wall", [&](const auto& paintDocument) {
+          CHECK(paintDocument.animation() == settings);
+          CHECK(paintDocument.frameCount() == 1);
+        });
+      }
+
+      SECTION("move to a fork")
+      {
+        session.edit("wall", undo); // the red pixels
+        REQUIRE(session.fork("wall", "base/copy").is_success());
+        processResources();
+        CHECK(framePixel(*session.document("wall"), 1) == Red);
+        CHECK(session.document("base/copy")->animation() == settings);
+        CHECK(framePixel(*session.document("base/copy"), 1) == Blue);
+        CHECK(!session.fileWasChanged("base/copy"));
+        CHECK(env.fileExists("textures/base/copy.tres"));
+        CHECK(env.fileExists("textures_anim/base/copy.png"));
+      }
+    }
+
+    SECTION("layers of all frames")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", animate);
+      session.edit("wall", addRedFrame);
+      session.edit(
+        "wall", [](auto& paintDocument) { return paintDocument.addLayer(1, "Top"); });
+      REQUIRE(session.save("wall").is_success());
+      CHECK(env.fileExists("textures_src/wall.ora"));
+
+      openInOtherSession("wall", [&](const auto& paintDocument) {
+        CHECK(paintDocument.layers().size() == 2);
+        CHECK(paintDocument.frameCount() == 2);
+        CHECK(paintDocument.animation() == settings);
+      });
+
+      // the frames don't need the layers
+      env.remove("textures_src/wall.ora");
+      openInOtherSession("wall", [&](const auto& paintDocument) {
+        CHECK(paintDocument.layers().size() == 1);
+        CHECK(framePixel(paintDocument, 1) == Red);
+      });
+    }
+
+    SECTION("show")
+    {
+      REQUIRE(session.open("wall").is_success());
+      session.edit("wall", animate);
+      session.edit("wall", addRedFrame);
+      processResources();
+      CHECK(textures.pixel(wall(), 0, 0) == Blue);
+
+      session.show("wall", {1, 0, 0});
+      processResources();
+      CHECK(textures.pixel(wall(), 0, 0) == Red);
+
+      session.edit("wall", paintPixel(7, 3, Green));
+      session.show("wall", {0, 2, 1});
+      processResources();
+      CHECK(textures.pixel(wall(), 1, 0) == Green);
+      CHECK(textures.pixel(wall(), 7, 3) == Blue);
+
+      // the frame stays after a reload, and must not outlive its document's frames
+      session.show("wall", {1, 0, 0});
+      mdl::reloadAssets(document->map());
+      processResources();
+      CHECK(textures.pixel(wall(), 0, 0) == Red);
+      session.edit(
+        "wall", [](auto& paintDocument) { return paintDocument.removeAnimation(); });
+      processResources();
+      CHECK(textures.pixel(wall(), 0, 0) == Blue);
     }
   }
 

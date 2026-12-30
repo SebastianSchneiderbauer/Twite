@@ -26,6 +26,7 @@
 #include "gl/ResourceId.h"
 #include "paint/PaintDocument.h"
 #include "paint/PaintRect.h"
+#include "ui/PaintTexture.h"
 
 #include <filesystem>
 #include <functional>
@@ -70,6 +71,24 @@ public:
     paintDocumentDidChangeNotifier;
 
 private:
+  /** The state of the files that only an animated texture has. */
+  struct AnimationStamps
+  {
+    std::optional<fs::DiskFileStamp> material;
+    std::optional<fs::DiskFileStamp> strip;
+  };
+
+  struct AnimationFiles
+  {
+    std::filesystem::path project;
+    std::filesystem::path material;
+    std::filesystem::path folder;
+    std::filesystem::path strip;
+
+    // Of the existing material, if any
+    std::string materialUid;
+  };
+
   struct Entry
   {
     paint::PaintDocument document;
@@ -83,6 +102,12 @@ private:
 
     // The state of the layer file whose layers the document has, if any
     std::optional<fs::DiskFileStamp> layerFileStamp;
+
+    // Exists if the texture was animated when it was loaded or saved
+    std::optional<AnimationStamps> animationStamps;
+
+    // What the map views show
+    ShownFrame shownFrame;
   };
 
   struct LoadedDocument
@@ -90,6 +115,7 @@ private:
     paint::PaintDocument document;
     std::optional<fs::DiskFileStamp> fileStamp;
     std::optional<fs::DiskFileStamp> layerFileStamp;
+    std::optional<AnimationStamps> animationStamps;
   };
 
   MapDocument& m_document;
@@ -131,6 +157,12 @@ public:
     const std::string& materialName,
     const std::function<paint::PaintRect(paint::PaintDocument&)>& edit);
 
+  /**
+   * Chooses what the map views show of an animated texture. This is the first frame until
+   * something else is chosen. The paint document must have been opened.
+   */
+  void show(const std::string& materialName, const ShownFrame& shownFrame);
+
   /** The names of all materials whose paint documents have unsaved changes, sorted. */
   std::vector<std::string> modifiedMaterials() const;
 
@@ -139,7 +171,14 @@ public:
   Result<void> checkSavable(const std::string& materialName) const;
 
   /**
-   * Whether the texture file or the layer file of the given material was changed by
+   * Returns an error that says why if the texture of the given material can't be
+   * animated. Godot must be able to find its files, and there must not be a material that
+   * was made by someone else.
+   */
+  Result<void> checkAnimatable(const std::string& materialName) const;
+
+  /**
+   * Whether the texture file or another file of the given material was changed by
    * someone else since it was loaded or saved. Saving would discard these changes.
    */
   bool fileWasChanged(const std::string& materialName) const;
@@ -148,6 +187,9 @@ public:
    * Writes the paint document of the given material to its texture file, and to its layer
    * file if necessary, see mdl::saveFile. The paint document must have been opened, and
    * there must not be an active stroke.
+   *
+   * An animated texture also gets a Godot material and an image with all frames. They are
+   * deleted once the texture isn't animated anymore.
    */
   Result<void> save(const std::string& materialName);
 
@@ -179,16 +221,35 @@ public:
 
 private:
   std::filesystem::path layerFilePath(const std::filesystem::path& texturePath) const;
+  Result<AnimationFiles> animationFiles(const std::filesystem::path& texturePath) const;
 
   Result<void> saveFiles(
     const std::filesystem::path& texturePath,
     const paint::PaintDocument& document,
     bool saveLayers) const;
+  Result<void> saveFiles(
+    const std::filesystem::path& texturePath,
+    const paint::PaintDocument& document,
+    bool saveLayers,
+    const std::optional<AnimationFiles>& animation) const;
+  Result<void> saveStrip(
+    const AnimationFiles& files, const paint::PaintDocument& document) const;
+  Result<void> saveMaterial(
+    const AnimationFiles& files, const paint::PaintDocument& document) const;
+  Result<void> deleteAnimation(const std::string& materialName) const;
   Result<void> saveNewTexture(
     const std::string& materialName, const paint::PaintDocument& document) const;
   Result<void> loadNewMaterial(const std::string& materialName);
 
   Result<LoadedDocument> loadPaintDocument(const std::string& materialName) const;
+
+  /** Returns nothing if the texture isn't animated by us. */
+  std::optional<paint::AnimationSettings> loadAnimationSettings(
+    const std::string& materialName) const;
+
+  /** The given image is the first frame, and the only one if the others can't be read. */
+  std::vector<paint::PaintImage> loadFrames(
+    const std::string& materialName, paint::PaintImage image) const;
 
   /** Returns nothing if there is no layer file or if it doesn't match the texture. */
   std::optional<paint::PaintDocument> loadLayers(
@@ -198,6 +259,7 @@ private:
 
   std::optional<fs::DiskFileStamp> fileStamp(const std::string& materialName) const;
   std::optional<fs::DiskFileStamp> layerFileStamp(const std::string& materialName) const;
+  AnimationStamps animationStamps(const std::string& materialName) const;
 
   void updateTexture(
     const std::string& materialName, Entry& entry, const paint::PaintRect& rect);

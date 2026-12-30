@@ -196,15 +196,58 @@ Result<paint::PaintImage> makePaintImage(const gl::Texture& texture)
   return paint::PaintImage{int(texture.width()), int(texture.height()), pixels};
 }
 
+std::vector<unsigned char> flatten(
+  const paint::PaintDocument& document,
+  const paint::PaintRect& rect,
+  const ShownFrame& shownFrame)
+{
+  const auto width = document.width();
+  const auto height = document.height();
+  const auto offsetX = paint::wrapPosition(shownFrame.scrollX, width);
+  const auto offsetY = paint::wrapPosition(shownFrame.scrollY, height);
+  if (offsetX == 0 && offsetY == 0)
+  {
+    return document.flatten(rect, shownFrame.frame);
+  }
+
+  const auto pixels = document.flatten(document.bounds(), shownFrame.frame);
+  auto result = std::vector<unsigned char>{};
+  result.reserve(size_t(rect.width) * size_t(rect.height) * RgbaSize);
+  for (auto y = rect.y; y < rect.y + rect.height; ++y)
+  {
+    const auto sourceY = paint::wrapPosition(y - offsetY, height);
+    for (auto x = rect.x; x < rect.x + rect.width; ++x)
+    {
+      const auto sourceX = paint::wrapPosition(x - offsetX, width);
+      const auto* pixel =
+        pixels.data() + (size_t(sourceY) * size_t(width) + size_t(sourceX)) * RgbaSize;
+      result.insert(result.end(), pixel, pixel + RgbaSize);
+    }
+  }
+  return result;
+}
+
+paint::PaintRect shownRect(
+  const paint::PaintDocument& document,
+  const paint::PaintRect& rect,
+  const ShownFrame& shownFrame)
+{
+  // A moved rectangle can come back on the other side
+  const auto hasMoved = shownFrame.scrollX != 0 || shownFrame.scrollY != 0;
+  return hasMoved && !rect.empty() ? document.bounds() : rect;
+}
+
 std::vector<gl::TexturePatch> makeTexturePatches(
   const paint::PaintDocument& document,
   const paint::PaintRect& rect,
   const GLenum format,
-  const size_t mipLevelCount)
+  const size_t mipLevelCount,
+  const ShownFrame& shownFrame)
 {
   contract_pre(!gl::isCompressedFormat(format));
 
-  const auto clipped = paint::intersect(rect, document.bounds());
+  const auto clipped =
+    paint::intersect(shownRect(document, rect, shownFrame), document.bounds());
   if (clipped.empty() || mipLevelCount == 0)
   {
     return {};
@@ -228,7 +271,7 @@ std::vector<gl::TexturePatch> makeTexturePatches(
     size_t(y1),
     size_t(x2),
     size_t(y2),
-    document.flatten({x1, y1, x2 - x1, y2 - y1})};
+    flatten(document, {x1, y1, x2 - x1, y2 - y1}, shownFrame)};
 
   auto patches = std::vector<gl::TexturePatch>{};
   for (size_t mipLevel = 0; mipLevel < mipLevelCount; ++mipLevel)
@@ -247,9 +290,9 @@ std::vector<gl::TexturePatch> makeTexturePatches(
 }
 
 img::ImageAlphaDomain alphaDomain(
-  const paint::PaintDocument& document, const paint::PaintRect& rect)
+  const paint::PaintDocument& document, const paint::PaintRect& rect, const size_t frame)
 {
-  const auto pixels = document.flatten(rect);
+  const auto pixels = document.flatten(rect, frame);
 
   auto result = img::ImageAlphaDomain::Opaque;
   for (auto i = RgbaSize - 1; i < pixels.size(); i += RgbaSize)
@@ -262,6 +305,16 @@ img::ImageAlphaDomain alphaDomain(
     {
       return img::ImageAlphaDomain::Graduated;
     }
+  }
+  return result;
+}
+
+img::ImageAlphaDomain alphaDomain(const paint::PaintDocument& document)
+{
+  auto result = img::ImageAlphaDomain::Opaque;
+  for (size_t frame = 0; frame < document.frameCount(); ++frame)
+  {
+    result = std::max(result, alphaDomain(document, document.bounds(), frame));
   }
   return result;
 }
