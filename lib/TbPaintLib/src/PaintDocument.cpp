@@ -323,22 +323,25 @@ bool PaintDocument::strokeActive() const
   return m_stroke.has_value();
 }
 
-void PaintDocument::beginStroke(const size_t layerIndex, const size_t frame)
+void PaintDocument::beginStroke(
+  const size_t layerIndex, const size_t frame, std::optional<PaintMask> clip)
 {
   contract_pre(!strokeActive());
   contract_pre(layerIndex < m_layers.size());
   contract_pre(frame < frameCount());
 
   const auto& image = m_layers[layerIndex].m_images[frame];
-  m_stroke = Stroke{image, *image, {}};
+  m_stroke = Stroke{image, *image, std::move(clip), {}};
 }
 
 PaintRect PaintDocument::draw(const std::function<PaintRect(PaintImage&)>& draw)
 {
   contract_pre(strokeActive());
 
-  const auto changed = draw(*m_stroke->image);
-  contract_assert(bounds().contains(changed));
+  const auto drawn = draw(*m_stroke->image);
+  contract_assert(bounds().contains(drawn));
+
+  const auto changed = m_stroke->clip ? restoreClippedPixels(drawn) : drawn;
 
   m_stroke->changed = merge(m_stroke->changed, changed);
   return changed;
@@ -527,6 +530,27 @@ void PaintDocument::addStep(Step step)
   m_steps.erase(m_steps.begin() + std::ptrdiff_t(m_position), m_steps.end());
   m_steps.push_back(std::move(step));
   m_position = m_steps.size();
+}
+
+/** Returns the rectangle that contains the remaining pixels. */
+PaintRect PaintDocument::restoreClippedPixels(const PaintRect& rect)
+{
+  auto remaining = PaintRect{};
+  for (auto y = rect.y; y < rect.y + rect.height; ++y)
+  {
+    for (auto x = rect.x; x < rect.x + rect.width; ++x)
+    {
+      if (m_stroke->clip->contains(x, y))
+      {
+        remaining = merge(remaining, PaintRect{x, y, 1, 1});
+      }
+      else
+      {
+        restorePixel(x, y);
+      }
+    }
+  }
+  return remaining;
 }
 
 PaintDocument cropRepeated(const PaintDocument& document, const PaintRect& area)

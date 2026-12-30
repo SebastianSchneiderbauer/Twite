@@ -29,31 +29,6 @@
 
 namespace tb::paint
 {
-namespace
-{
-
-/** Goes from the first colour to the second. A transparent colour has no hue to add. */
-RgbaB mix(const RgbaB& from, const RgbaB& to, const double amount)
-{
-  const auto fromAlpha = from.get<ColorChannel::a>() * (1.0 - amount);
-  const auto toAlpha = to.get<ColorChannel::a>() * amount;
-  const auto alpha = fromAlpha + toAlpha;
-  if (alpha <= 0.0)
-  {
-    return RgbaB{0, 0, 0, 0};
-  }
-
-  const auto channel = [&](const auto fromValue, const auto toValue) {
-    return uint8_t(std::lround((fromValue * fromAlpha + toValue * toAlpha) / alpha));
-  };
-  return RgbaB{
-    channel(from.get<ColorChannel::r>(), to.get<ColorChannel::r>()),
-    channel(from.get<ColorChannel::g>(), to.get<ColorChannel::g>()),
-    channel(from.get<ColorChannel::b>(), to.get<ColorChannel::b>()),
-    uint8_t(std::lround(alpha))};
-}
-
-} // namespace
 
 std::vector<PaintRect> brushRows(const int size)
 {
@@ -136,7 +111,8 @@ PaintRect FreehandStroke::addPixel(PaintDocument& document, const int x, const i
           const auto color =
             m_brush.opacity >= 100
               ? m_color
-              : mix(image.pixel(targetX, targetY), m_color, m_brush.opacity / 100.0);
+              : mixColors(
+                  image.pixel(targetX, targetY), m_color, m_brush.opacity / 100.0);
           drawn = merge(drawn, image.setPixel(targetX, targetY, color));
         }
         if (visits < std::numeric_limits<uint16_t>::max())

@@ -34,6 +34,7 @@ class Image;
 
 namespace tb::paint
 {
+class PaintMask;
 
 /** Ways to draw in several places at once. */
 struct StrokeOptions
@@ -112,14 +113,16 @@ public:
 
   /**
    * Fills the connected area around the given position whose colour matches the colour at
-   * that position. The tolerance is the highest accepted difference per channel.
+   * that position. The tolerance is the highest accepted difference per channel. If there
+   * is a clip, the area ends at its edge.
    */
   PaintRect floodFill(
     int x,
     int y,
     const RgbaB& color,
     int tolerance = 0,
-    const StrokeOptions& options = {});
+    const StrokeOptions& options = {},
+    const PaintMask* clip = nullptr);
 
   /** Blends the given rectangle of this image over RGBA pixels of the same size. */
   void blendOver(
@@ -127,8 +130,23 @@ public:
 
 private:
   PaintRect fillArea(int x, int y, const RgbaB& color, int tolerance);
-  PaintRect fillWrappedArea(int x, int y, const RgbaB& color, int tolerance);
+  PaintRect fillArea(
+    int x, int y, const RgbaB& color, int tolerance, bool wrap, const PaintMask* clip);
 };
+
+/** Goes from the first colour to the second. A transparent colour has no hue to add. */
+RgbaB mixColors(const RgbaB& from, const RgbaB& to, double amount);
+
+/**
+ * Draws with the given opacity in percent. The function draws on the image that it's
+ * given, with the colour that it's given, and returns what it drew on. No pixel is mixed
+ * twice, even if the function draws on it several times.
+ */
+PaintRect drawTranslucent(
+  PaintImage& image,
+  const RgbaB& color,
+  int opacity,
+  const std::function<PaintRect(PaintImage&, const RgbaB&)>& draw);
 
 /**
  * Calls the function with every position at which a stroke draws when it's at the given

@@ -86,6 +86,61 @@ PaintImage render(const PaintImage& pixels, const SelectionShape& shape)
   });
 }
 
+/** The pixels of the mask after stretching and rotating them like render does it. */
+PaintMask renderMask(const PaintMask& mask, const SelectionShape& shape)
+{
+  const auto bounds = shape.bounds();
+  const auto [x, y, width, height] = mask.bounds();
+  if (shape.angle == 0.0 && bounds.width == width && bounds.height == height)
+  {
+    return mask.translated(bounds.x - x, bounds.y - y);
+  }
+  if (shape.angle == 0.0 && mask.isRect())
+  {
+    return PaintMask{bounds};
+  }
+  return PaintMask{bounds, [&](const int pixelX, const int pixelY) {
+                     const auto [localX, localY] =
+                       toLocal(shape, pixelX + 0.5, pixelY + 0.5);
+                     return mask.contains(
+                       int(std::floor((localX / shape.width + 0.5) * width + Epsilon)),
+                       int(std::floor((localY / shape.height + 0.5) * height + Epsilon)));
+                   }};
+}
+
+/** Creates a mask by asking for the source position of each pixel. */
+template <typename F>
+PaintMask remap(const PaintMask& source, const int width, const int height, const F& f)
+{
+  return source.isRect()
+           ? PaintMask{{0, 0, width, height}}
+           : PaintMask{{0, 0, width, height}, [&](const int x, const int y) {
+                         const auto [sourceX, sourceY] = f(x, y);
+                         return source.contains(sourceX, sourceY);
+                       }};
+}
+
+PaintRect clear(PaintImage& image, const PaintMask& mask, const bool wrap)
+{
+  const auto pixels = clampMask(mask, image.bounds(), wrap);
+  const auto& bounds = pixels.bounds();
+  if (pixels.isRect())
+  {
+    return image.fillRect(bounds, Transparent);
+  }
+  for (auto y = bounds.y; y < bounds.y + bounds.height; ++y)
+  {
+    for (auto x = bounds.x; x < bounds.x + bounds.width; ++x)
+    {
+      if (pixels.contains(x, y))
+      {
+        image.setPixel(x, y, Transparent);
+      }
+    }
+  }
+  return bounds;
+}
+
 } // namespace
 
 SelectionShape::SelectionShape(const PaintRect& rect)
@@ -137,16 +192,21 @@ const SelectionShape& PaintSelection::shape() const
   return m_shape;
 }
 
+const PaintMask& PaintSelection::mask() const
+{
+  return m_mask;
+}
+
 bool PaintSelection::contains(
   const int x, const int y, const PaintRect& bounds, const bool wrap) const
 {
-  if (!wrap)
+  if (!wrap || m_mask.empty())
   {
-    return m_shape.contains(x, y);
+    return m_mask.contains(x, y);
   }
 
   // A large selection can cover several copies of the pixel
-  const auto rect = m_shape.bounds();
+  const auto& rect = m_mask.bounds();
   for (auto copyY = rect.y + wrapPosition(y - rect.y, bounds.height);
        copyY < rect.y + rect.height;
        copyY += bounds.height)
@@ -155,7 +215,7 @@ bool PaintSelection::contains(
          copyX < rect.x + rect.width;
          copyX += bounds.width)
     {
-      if (m_shape.contains(copyX, copyY))
+      if (m_mask.contains(copyX, copyY))
       {
         return true;
       }
@@ -166,13 +226,65 @@ bool PaintSelection::contains(
 
 void PaintSelection::select(const PaintRect& rect)
 {
+  select(PaintMask{rect});
+}
+
+void PaintSelection::select(const PaintMask& mask)
+{
   release();
-  m_shape = SelectionShape{rect};
+  m_mask = mask;
+  m_shape = SelectionShape{mask.bounds()};
 }
 
 void PaintSelection::release()
 {
   m_floating = std::nullopt;
+}
+
+std::optional<CopiedPixels> PaintSelection::copy(
+  const PaintImage& image, const bool wrap) const
+{
+  if (m_floating)
+  {
+    // Without what is below them
+    const auto& bounds = m_mask.bounds();
+    const auto shapeBounds = m_shape.bounds();
+    if (bounds.empty())
+    {
+      return std::nullopt;
+    }
+    auto rendered = render(*m_floating->shown.pixels, m_shape);
+    return CopiedPixels{
+      PaintImage{
+        bounds.width,
+        bounds.height,
+        rendered.pixels(
+          {bounds.x - shapeBounds.x,
+           bounds.y - shapeBounds.y,
+           bounds.width,
+           bounds.height})},
+      m_mask.translated(-bounds.x, -bounds.y),
+      bounds.x,
+      bounds.y};
+  }
+  return selectedPixels(image, wrap);
+}
+
+PaintRect PaintSelection::paste(
+  PaintDocument& document, const CopiedPixels& pixels, const bool wrap)
+{
+  contract_pre(pixels.mask.bounds() == pixels.image.bounds());
+
+  release();
+  return document.draw([&](auto& image) {
+    const auto state = State{
+      SelectionShape{{pixels.x, pixels.y, pixels.image.width(), pixels.image.height()}},
+      std::make_shared<PaintImage>(pixels.image),
+      pixels.mask};
+    m_floating = Floating{image, wrap, {state}, 0, state};
+    setCurrentState(0);
+    return image.drawImage(pixels.image, pixels.x, pixels.y, wrap);
+  });
 }
 
 PaintRect PaintSelection::move(
@@ -209,12 +321,14 @@ PaintRect PaintSelection::turn(
   PaintDocument& document, const bool clockwise, const bool wrap)
 {
   return change(document, wrap, [&](auto state) {
-    const auto& old = *state.pixels;
-    state.pixels = std::make_shared<PaintImage>(
-      remap(old, old.height(), old.width(), [&](const int x, const int y) {
-        return clockwise ? std::pair{y, old.height() - 1 - x}
-                         : std::pair{old.width() - 1 - y, x};
-      }));
+    const auto old = state.pixels;
+    const auto source = [&](const int x, const int y) {
+      return clockwise ? std::pair{y, old->height() - 1 - x}
+                       : std::pair{old->width() - 1 - y, x};
+    };
+    state.pixels =
+      std::make_shared<PaintImage>(remap(*old, old->height(), old->width(), source));
+    state.mask = remap(state.mask, old->height(), old->width(), source);
 
     auto& shape = state.shape;
     std::swap(shape.width, shape.height);
@@ -237,12 +351,14 @@ PaintRect PaintSelection::flip(
   PaintDocument& document, const bool horizontally, const bool wrap)
 {
   return change(document, wrap, [&](auto state) {
-    const auto& old = *state.pixels;
-    state.pixels = std::make_shared<PaintImage>(
-      remap(old, old.width(), old.height(), [&](const int x, const int y) {
-        return horizontally ? std::pair{old.width() - 1 - x, y}
-                            : std::pair{x, old.height() - 1 - y};
-      }));
+    const auto old = state.pixels;
+    const auto source = [&](const int x, const int y) {
+      return horizontally ? std::pair{old->width() - 1 - x, y}
+                          : std::pair{x, old->height() - 1 - y};
+    };
+    state.pixels =
+      std::make_shared<PaintImage>(remap(*old, old->width(), old->height(), source));
+    state.mask = remap(state.mask, old->width(), old->height(), source);
     state.shape.angle = state.shape.angle == 0.0 ? 0.0 : -state.shape.angle;
     return state;
   });
@@ -299,12 +415,12 @@ bool PaintSelection::redoMove()
   return false;
 }
 
-PaintRect PaintSelection::erase(PaintDocument& document)
+PaintRect PaintSelection::erase(PaintDocument& document, const bool wrap)
 {
-  const auto rect = m_shape.bounds();
   const auto changed = document.draw([&](auto& image) {
-    return m_floating ? image.copyFrom(m_floating->background, rect, m_floating->wrap)
-                      : image.fillRect(rect, Transparent);
+    return m_floating
+             ? image.copyFrom(m_floating->background, m_shape.bounds(), m_floating->wrap)
+             : clear(image, m_mask, wrap);
   });
   release();
   return changed;
@@ -320,19 +436,19 @@ PaintRect PaintSelection::change(
   return document.redraw([&](auto& image) {
     if (!m_floating)
     {
-      // A selection that hasn't changed yet lies within the image
-      const auto selected = intersect(m_shape.bounds(), image.bounds());
-      if (selected.empty())
+      auto selected = selectedPixels(image, wrap);
+      if (!selected)
       {
         return PaintRect{};
       }
 
-      const auto state = State{
-        SelectionShape{selected},
-        std::make_shared<PaintImage>(
-          selected.width, selected.height, image.pixels(selected))};
       auto background = image;
-      background.fillRect(selected, Transparent);
+      clear(background, selected->mask.translated(selected->x, selected->y), wrap);
+      const auto state = State{
+        SelectionShape{
+          {selected->x, selected->y, selected->image.width(), selected->image.height()}},
+        std::make_shared<PaintImage>(std::move(selected->image)),
+        std::move(selected->mask)};
       m_floating = Floating{std::move(background), wrap, {state}, 0, state};
     }
 
@@ -346,6 +462,7 @@ PaintRect PaintSelection::change(
       shown.shape.centerY += wrapPosition(bounds.y, image.height()) - bounds.y;
     }
     m_shape = shown.shape;
+    m_mask = renderMask(shown.mask, m_shape);
 
     const auto bounds = m_shape.bounds();
     const auto isPlain = m_shape.angle == 0.0 && bounds.width == shown.pixels->width()
@@ -365,6 +482,41 @@ void PaintSelection::setCurrentState(const size_t index)
   m_floating->current = index;
   m_floating->shown = m_floating->states[index];
   m_shape = m_floating->shown.shape;
+  m_mask = renderMask(m_floating->shown.mask, m_shape);
+}
+
+std::optional<CopiedPixels> PaintSelection::selectedPixels(
+  const PaintImage& image, const bool wrap) const
+{
+  // The selection can cross the edges of a repeated image, but not contain pixels twice
+  const auto& maskBounds = m_mask.bounds();
+  const auto mask =
+    wrap && maskBounds.width <= image.width() && maskBounds.height <= image.height()
+      ? m_mask
+      : clampMask(m_mask, image.bounds(), wrap);
+  if (mask.empty())
+  {
+    return std::nullopt;
+  }
+
+  const auto [left, top, width, height] = mask.bounds();
+  auto pixels = PaintImage{width, height};
+  for (auto y = 0; y < height; ++y)
+  {
+    for (auto x = 0; x < width; ++x)
+    {
+      if (mask.contains(left + x, top + y))
+      {
+        pixels.setPixel(
+          x,
+          y,
+          image.pixel(
+            wrapPosition(left + x, image.width()),
+            wrapPosition(top + y, image.height())));
+      }
+    }
+  }
+  return CopiedPixels{std::move(pixels), mask.translated(-left, -top), left, top};
 }
 
 } // namespace tb::paint

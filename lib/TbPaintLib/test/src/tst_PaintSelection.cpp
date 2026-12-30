@@ -290,6 +290,124 @@ TEST_CASE("PaintSelection")
     document.endStroke();
     CHECK(shape(document) == Shape{"r....", "b..bb", "....."});
   }
+
+  SECTION("other shapes than rectangles")
+  {
+    const auto corner =
+      merge(PaintMask{PaintRect{0, 0, 2, 1}}, PaintMask{PaintRect{0, 0, 1, 2}});
+    selection.select(corner);
+    CHECK(selection.rect() == PaintRect{0, 0, 2, 2});
+    CHECK(!selection.contains(1, 1, document.bounds(), false));
+
+    SECTION("move only their pixels")
+    {
+      move(document, selection, 3, 1);
+      CHECK(shape(document) == Shape{".....", ".bbrr", "...b."});
+      CHECK(selection.mask() == corner.translated(3, 1));
+
+      document.undo();
+      CHECK(selection.undoMove());
+      CHECK(selection.mask() == corner);
+    }
+
+    SECTION("keep their shape after they are released")
+    {
+      move(document, selection, 3, 1);
+      selection.release();
+      CHECK(selection.mask() == corner.translated(3, 1));
+      move(document, selection, 0, -1);
+      CHECK(shape(document) == Shape{"...rr", ".bbb.", "....."});
+    }
+
+    SECTION("turn and flip")
+    {
+      document.beginStroke(0);
+      selection.flip(document, true, false);
+      selection.finishMove(document.endStroke());
+      CHECK(!selection.mask().contains(0, 1));
+      CHECK(selection.mask().contains(1, 1));
+
+      document.beginStroke(0);
+      selection.turn(document, true, false);
+      selection.finishMove(document.endStroke());
+      CHECK(!selection.mask().contains(0, 0));
+      CHECK(selection.mask().contains(0, 1));
+    }
+
+    SECTION("stretch")
+    {
+      document.beginStroke(0);
+      selection.reshape(document, SelectionShape{PaintRect{0, 0, 4, 2}}, false);
+      selection.finishMove(document.endStroke());
+      CHECK(selection.mask().contains(3, 0));
+      CHECK(selection.mask().contains(1, 1));
+      CHECK(!selection.mask().contains(2, 1));
+    }
+
+    SECTION("erase only their pixels")
+    {
+      document.beginStroke(0);
+      selection.erase(document);
+      document.endStroke();
+      CHECK(shape(document) == Shape{".....", ".bbbb", "....."});
+      CHECK(selection.mask() == corner);
+    }
+  }
+
+  SECTION("copy")
+  {
+    const auto& layer = document.layers().front().image();
+    CHECK(selection.copy(layer, false) == std::nullopt);
+
+    selection.select(
+      merge(PaintMask{PaintRect{0, 0, 2, 1}}, PaintMask{PaintRect{0, 0, 1, 2}}));
+    const auto copied = selection.copy(layer, false);
+    REQUIRE(copied);
+    CHECK(copied->x == 0);
+    CHECK(copied->image.pixel(1, 0) == Red);
+    CHECK(copied->image.pixel(0, 1) == Blue);
+    CHECK(copied->image.pixel(1, 1) == Clear);
+
+    SECTION("without what the pixels cover")
+    {
+      move(document, selection, 0, 1);
+      const auto copiedAgain = selection.copy(layer, false);
+      REQUIRE(copiedAgain);
+      CHECK(copiedAgain->y == 1);
+      CHECK(copiedAgain->image.pixel(1, 1) == Clear);
+    }
+
+    SECTION("across the edges of a repeated image")
+    {
+      selection.select({4, 0, 2, 1});
+      const auto wrapped = selection.copy(layer, true);
+      REQUIRE(wrapped);
+      CHECK(wrapped->image.width() == 2);
+      CHECK(wrapped->image.pixel(1, 0) == Red);
+    }
+
+    SECTION("and paste")
+    {
+      auto pixels = *copied;
+      pixels.x = 3;
+      pixels.y = 1;
+      document.beginStroke(0);
+      selection.paste(document, pixels, false);
+      CHECK(document.endStroke());
+      CHECK(shape(document) == Shape{"rr...", "bbbrr", "...b."});
+      CHECK(selection.mask() == pixels.mask.translated(3, 1));
+
+      // What the pasted pixels cover comes back
+      move(document, selection, 0, 1);
+      CHECK(shape(document) == Shape{"rr...", "bbbbb", "...rr"});
+
+      document.undo();
+      CHECK(selection.undoMove());
+      document.undo();
+      CHECK(!selection.undoMove());
+      CHECK(shape(document) == Shape{"rr...", "bbbbb", "....."});
+    }
+  }
 }
 
 } // namespace tb::paint

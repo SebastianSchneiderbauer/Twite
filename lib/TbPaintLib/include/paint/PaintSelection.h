@@ -20,6 +20,7 @@
 #pragma once
 
 #include "paint/PaintImage.h"
+#include "paint/PaintMask.h"
 #include "paint/PaintRect.h"
 
 #include <cstddef>
@@ -59,8 +60,22 @@ struct SelectionShape
   bool operator==(const SelectionShape& other) const = default;
 };
 
+/** Pixels that were copied, and where they were. */
+struct CopiedPixels
+{
+  /** Transparent where the mask has no pixels. */
+  PaintImage image;
+
+  /** Starts at 0, 0 and has the size of the image. */
+  PaintMask mask;
+
+  int x = 0;
+  int y = 0;
+};
+
 /**
- * A rectangle of pixels that can be moved, stretched, rotated and flipped.
+ * Pixels that can be moved, stretched, rotated and flipped. They can have any shape, and
+ * the shape of the selection is the box around them.
  *
  * Changed pixels float over the layer until they are released, so changing them again
  * brings back what they covered, and always starts from the original pixels. The parts
@@ -75,6 +90,7 @@ private:
 
     // Before stretching and rotating by the angle of the shape
     std::shared_ptr<const PaintImage> pixels;
+    PaintMask mask;
   };
 
   struct Floating
@@ -92,12 +108,16 @@ private:
   };
 
   SelectionShape m_shape;
+
+  // The pixels as they are now, that is, after stretching and rotating them
+  PaintMask m_mask;
   std::optional<Floating> m_floating;
 
 public:
   /** The bounds of the selection. Empty if nothing is selected. */
   PaintRect rect() const;
   const SelectionShape& shape() const;
+  const PaintMask& mask() const;
 
   /** Whether the selection contains the pixel, or a copy of it if the image is repeated.
    */
@@ -105,9 +125,20 @@ public:
 
   /** Releases the floating pixels, if any. */
   void select(const PaintRect& rect);
+  void select(const PaintMask& mask);
 
-  /** Leaves the floating pixels where they are now. */
+  /** Leaves the floating pixels where they are now. They stay selected. */
   void release();
+
+  /** The selected pixels of the given layer, or nothing if they are outside of it. */
+  std::optional<CopiedPixels> copy(const PaintImage& image, bool wrap) const;
+
+  /**
+   * Adds the pixels to the layer, and selects them so that they can be moved on. The
+   * document must have an active stroke. This isn't a move, so finishMove must not be
+   * called.
+   */
+  PaintRect paste(PaintDocument& document, const CopiedPixels& pixels, bool wrap);
 
   /**
    * These functions change the selected pixels. The document must have an active stroke,
@@ -136,12 +167,13 @@ public:
   bool redoMove();
 
   /** Makes the selected pixels transparent, and brings back what they covered. */
-  PaintRect erase(PaintDocument& document);
+  PaintRect erase(PaintDocument& document, bool wrap = false);
 
 private:
   PaintRect change(
     PaintDocument& document, bool wrap, const std::function<State(const State&)>& change);
   void setCurrentState(size_t index);
+  std::optional<CopiedPixels> selectedPixels(const PaintImage& image, bool wrap) const;
 };
 
 } // namespace tb::paint

@@ -443,6 +443,31 @@ TEST_CASE("PaintDocument")
     CHECK(document.flatten({1, 1, 2, 1}) == Pixels{255, 0, 0, 255, 0, 255, 0, 255});
     CHECK(document.flatten({}).empty());
   }
+
+  SECTION("a clipped stroke only changes the pixels within the clip")
+  {
+    const auto clip =
+      merge(PaintMask{PaintRect{0, 0, 1, 1}}, PaintMask{PaintRect{2, 0, 1, 1}});
+    const auto color = RgbaB{1, 2, 3, 255};
+    const auto before = document.layers().front().image().pixel(1, 0);
+
+    document.beginStroke(0, 0, clip);
+    CHECK(document.draw([&](auto& image) {
+      return image.fillRect(bounds, color);
+    }) == PaintRect{0, 0, 3, 1});
+    CHECK(document.draw([&](auto& image) {
+      return image.setPixel(1, 0, color);
+    }) == PaintRect{});
+    CHECK(document.endStroke());
+
+    const auto& image = document.layers().front().image();
+    CHECK(image.pixel(0, 0) == color);
+    CHECK(image.pixel(1, 0) == before);
+    CHECK(image.pixel(2, 0) == color);
+
+    document.undo();
+    CHECK(image.pixel(0, 0) != color);
+  }
 }
 
 TEST_CASE("cropRepeated")

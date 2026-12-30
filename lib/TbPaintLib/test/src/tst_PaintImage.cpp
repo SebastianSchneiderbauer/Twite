@@ -18,6 +18,7 @@
  */
 
 #include "paint/PaintImage.h"
+#include "paint/PaintMask.h"
 
 #include <string>
 #include <vector>
@@ -358,6 +359,39 @@ TEST_CASE("PaintImage")
     result = backdrop;
     image.blendOver(result, image.bounds(), 128);
     CHECK(result == std::vector<unsigned char>{128, 0, 127, 255, 0, 0, 255, 255});
+  }
+
+  SECTION("floodFill stays within a clip")
+  {
+    auto image = PaintImage{5, 1};
+    const auto clip =
+      merge(PaintMask{PaintRect{0, 0, 2, 1}}, PaintMask{PaintRect{3, 0, 1, 1}});
+    const auto color = RgbaB{1, 2, 3, 255};
+
+    CHECK(image.floodFill(2, 0, color, 0, {}, &clip).empty());
+    // The other part of the clip isn't connected
+    CHECK(image.floodFill(0, 0, color, 0, {}, &clip) == PaintRect{0, 0, 2, 1});
+    CHECK(
+      image.floodFill(1, 0, RgbaB{4, 5, 6, 255}, 0, {true, true}, &clip)
+      == PaintRect{0, 0, 4, 1});
+  }
+
+  SECTION("drawTranslucent mixes every pixel once")
+  {
+    auto image = PaintImage{4, 3};
+    image.fillRect(image.bounds(), RgbaB{0, 0, 0, 255});
+    const auto draw = [](auto& target, const auto& color) {
+      // The corners belong to two sides, and everything is mirrored onto itself
+      return target.drawRect({0, 0, 4, 3}, color, {false, true, true});
+    };
+
+    CHECK(drawTranslucent(image, RgbaB{200, 100, 0, 255}, 50, draw) == image.bounds());
+    CHECK(image.pixel(0, 0) == RgbaB{100, 50, 0, 255});
+    CHECK(image.pixel(3, 1) == RgbaB{100, 50, 0, 255});
+    CHECK(image.pixel(1, 1) == RgbaB{0, 0, 0, 255});
+
+    drawTranslucent(image, RgbaB{200, 100, 0, 255}, 100, draw);
+    CHECK(image.pixel(0, 0) == RgbaB{200, 100, 0, 255});
   }
 }
 

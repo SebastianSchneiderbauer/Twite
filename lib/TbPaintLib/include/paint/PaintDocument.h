@@ -21,6 +21,7 @@
 
 #include "paint/AnimationSettings.h"
 #include "paint/PaintImage.h"
+#include "paint/PaintMask.h"
 #include "paint/PaintRect.h"
 
 #include <cstdint>
@@ -101,6 +102,7 @@ private:
   {
     std::shared_ptr<PaintImage> image;
     PaintImage original;
+    std::optional<PaintMask> clip;
     PaintRect changed;
   };
 
@@ -196,7 +198,10 @@ public:
   PaintRect moveFrame(size_t index, size_t newIndex);
 
   bool strokeActive() const;
-  void beginStroke(size_t layerIndex, size_t frame = 0);
+
+  /** If there is a clip, the stroke can only change the pixels within it. */
+  void beginStroke(
+    size_t layerIndex, size_t frame = 0, std::optional<PaintMask> clip = std::nullopt);
 
   /** Draws on the layer of the current stroke. The function returns what it changed. */
   PaintRect draw(const std::function<PaintRect(PaintImage&)>& draw);
@@ -251,6 +256,7 @@ private:
     const std::function<void(std::vector<std::shared_ptr<PaintImage>>&)>& change);
   std::optional<size_t> changedFrame(const Step& step) const;
   void addStep(Step step);
+  PaintRect restoreClippedPixels(const PaintRect& rect);
 };
 
 /**

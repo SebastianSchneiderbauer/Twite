@@ -24,10 +24,12 @@
 #include "doc/blend_funcs.h"
 #include "doc/image.h"
 #include "doc/primitives.h"
+#include "paint/PaintMask.h"
 
 #include "kd/contracts.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <utility>
 
@@ -352,7 +354,8 @@ PaintRect PaintImage::floodFill(
   const int y,
   const RgbaB& color,
   const int tolerance,
-  const StrokeOptions& options)
+  const StrokeOptions& options,
+  const PaintMask* clip)
 {
   const auto startX = options.wrap ? wrapPosition(x, width()) : x;
   const auto startY = options.wrap ? wrapPosition(y, height()) : y;
@@ -380,13 +383,19 @@ PaintRect PaintImage::floodFill(
   auto changed = PaintRect{};
   for (const auto& [areaX, areaY] : starts)
   {
+    if (clip && !clip->contains(areaX, areaY))
+    {
+      continue;
+    }
+
     // The areas can be connected, and then this one is filled already
     if ((areaX == startX && areaY == startY) || pixel(areaX, areaY) != color)
     {
       changed = merge(
         changed,
-        options.wrap ? fillWrappedArea(areaX, areaY, color, tolerance)
-                     : fillArea(areaX, areaY, color, tolerance));
+        options.wrap || clip
+          ? fillArea(areaX, areaY, color, tolerance, options.wrap, clip)
+          : fillArea(areaX, areaY, color, tolerance));
     }
   }
   return changed;
@@ -419,8 +428,13 @@ PaintRect PaintImage::fillArea(
   return changed;
 }
 
-PaintRect PaintImage::fillWrappedArea(
-  const int x, const int y, const RgbaB& color, const int tolerance)
+PaintRect PaintImage::fillArea(
+  const int x,
+  const int y,
+  const RgbaB& color,
+  const int tolerance,
+  const bool wrap,
+  const PaintMask* clip)
 {
   const auto oldColor = m_image->getPixel(x, y);
   const auto matches = [&](const auto other) {
@@ -442,8 +456,18 @@ PaintRect PaintImage::fillWrappedArea(
 
   // A pixel must be compared before its colour changes, and only once
   const auto visit = [&](const int neighbourX, const int neighbourY) {
+    if (!wrap && !bounds().contains(neighbourX, neighbourY))
+    {
+      return;
+    }
+
     const auto wrappedX = wrapPosition(neighbourX, width());
     const auto wrappedY = wrapPosition(neighbourY, height());
+    if (clip && !clip->contains(wrappedX, wrappedY))
+    {
+      return;
+    }
+
     const auto index = size_t(wrappedY) * size_t(width()) + size_t(wrappedX);
     if (!visited[index])
     {
@@ -487,6 +511,52 @@ void PaintImage::blendOver(
         doc::rgba_blender_normal(readPixel(bytes), m_image->getPixel(x, y), opacity));
     }
   }
+}
+
+RgbaB mixColors(const RgbaB& from, const RgbaB& to, const double amount)
+{
+  const auto fromAlpha = from.get<ColorChannel::a>() * (1.0 - amount);
+  const auto toAlpha = to.get<ColorChannel::a>() * amount;
+  const auto alpha = fromAlpha + toAlpha;
+  if (alpha <= 0.0)
+  {
+    return RgbaB{0, 0, 0, 0};
+  }
+
+  const auto channel = [&](const auto fromValue, const auto toValue) {
+    return uint8_t(std::lround((fromValue * fromAlpha + toValue * toAlpha) / alpha));
+  };
+  return RgbaB{
+    channel(from.get<ColorChannel::r>(), to.get<ColorChannel::r>()),
+    channel(from.get<ColorChannel::g>(), to.get<ColorChannel::g>()),
+    channel(from.get<ColorChannel::b>(), to.get<ColorChannel::b>()),
+    uint8_t(std::lround(alpha))};
+}
+
+PaintRect drawTranslucent(
+  PaintImage& image,
+  const RgbaB& color,
+  const int opacity,
+  const std::function<PaintRect(PaintImage&, const RgbaB&)>& draw)
+{
+  if (opacity >= 100)
+  {
+    return draw(image, color);
+  }
+
+  auto stencil = PaintImage{image.width(), image.height()};
+  const auto drawn = draw(stencil, RgbaB{255, 255, 255, 255});
+  for (auto y = drawn.y; y < drawn.y + drawn.height; ++y)
+  {
+    for (auto x = drawn.x; x < drawn.x + drawn.width; ++x)
+    {
+      if (stencil.pixel(x, y).get<ColorChannel::a>() > 0)
+      {
+        image.setPixel(x, y, mixColors(image.pixel(x, y), color, opacity / 100.0));
+      }
+    }
+  }
+  return drawn;
 }
 
 void forEachStrokePosition(
