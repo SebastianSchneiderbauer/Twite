@@ -71,6 +71,7 @@ class ImportPreview;
 class PaintLayerPanel;
 class PaintSession;
 class PaintToolOptions;
+class ResizePanel;
 class SlidePanel;
 class TextureFileActions;
 class TextureTabBar;
@@ -181,6 +182,9 @@ private:
   // Any other change of the document ends moving the selected pixels
   bool m_isEditingSelection = false;
 
+  // To notice when it changes
+  paint::PaintRect m_documentBounds;
+
   QColor m_colorBeforeStroke;
 
   // The eyedropper gives way to this tool after picking a colour
@@ -195,6 +199,8 @@ private:
   QToolButton* m_animateButton = nullptr;
   PaintToolBar* m_toolBar = nullptr;
   PaintToolOptions* m_toolOptions = nullptr;
+  ResizePanel* m_resizePanel = nullptr;
+  QStackedLayout* m_optionsLayout = nullptr;
   ColorButton* m_colorButton = nullptr;
   QToolButton* m_zoomButton = nullptr;
   NewTextureForm* m_newTextureForm = nullptr;
@@ -210,6 +216,7 @@ private:
   QLabel* m_messageLabel = nullptr;
   ColorTable* m_colorTable = nullptr;
   QScrollArea* m_palettePanel = nullptr;
+  QToolButton* m_resizeButton = nullptr;
   QToolButton* m_rampButton = nullptr;
   ColorRampPanel* m_rampPanel = nullptr;
   SlidePanel* m_rampSlidePanel = nullptr;
@@ -254,7 +261,7 @@ public:
   bool canUndo() const;
   bool canRedo() const;
 
-  /** Undoes the last step, or cancels the current stroke. */
+  /** Undoes the last step, or cancels the current stroke or resizing. */
   void undo();
   void redo();
 
@@ -280,6 +287,14 @@ public:
   bool canCopy() const;
   void copy();
   void cut();
+
+  /** Whether the user is choosing a new size for the texture. */
+  bool isResizing() const;
+  void startResizing();
+  void stopResizing();
+
+  /** Gives all layers and frames the size that the user has chosen. */
+  void applyResizing();
 
   bool canFork() const;
 
@@ -382,6 +397,10 @@ private:
   void addLayer();
   void removeLayer(size_t layer);
   void setLayerOpacity(uint8_t opacity, bool replacesPrevious);
+
+  void updateResizing();
+  void updateDocumentSize();
+  bool handleResizeKey(QKeyEvent* event);
 
   bool isImporting() const;
   bool materialExists(const std::string& materialName) const;

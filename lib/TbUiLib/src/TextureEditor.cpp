@@ -68,6 +68,7 @@
 #include "ui/CopiedPixels.h"
 #include "ui/CrossFade.h"
 #include "ui/ElidedLabel.h"
+#include "ui/GodotMaterial.h"
 #include "ui/ImportPreview.h"
 #include "ui/MapDocument.h"
 #include "ui/NewTextureForm.h"
@@ -79,6 +80,7 @@
 #include "ui/PaintToggleButton.h"
 #include "ui/PaintToolOptions.h"
 #include "ui/ReadImage.h"
+#include "ui/ResizePanel.h"
 #include "ui/SlidePanel.h"
 #include "ui/TextureFileActions.h"
 #include "ui/TextureTabBar.h"
@@ -130,6 +132,12 @@ QColor toQColor(const RgbaB& color)
 QColor opaque(const QColor& color)
 {
   return QColor{color.rgb()};
+}
+
+/** The largest width that lets all frames fit into one image. */
+int maxFrameWidth(const paint::PaintDocument& document)
+{
+  return MaxStripWidth / int(document.frameCount());
 }
 
 /** The topmost visible layer, so that strokes can be seen. */
@@ -287,6 +295,7 @@ PaintTool TextureEditor::tool() const
 
 void TextureEditor::setTool(const PaintTool tool)
 {
+  stopResizing();
   m_toolBar->setTool(tool);
   if (tool != PaintTool::Eyedropper)
   {
@@ -300,13 +309,15 @@ void TextureEditor::setTool(const PaintTool tool)
 bool TextureEditor::canUndo() const
 {
   const auto* document = paintDocument();
-  return document && !isImporting() && (document->canUndo() || document->strokeActive());
+  return document && !isImporting()
+         && (document->canUndo() || document->strokeActive() || isResizing());
 }
 
 bool TextureEditor::canRedo() const
 {
   const auto* document = paintDocument();
-  return document && !isImporting() && document->canRedo() && !document->strokeActive();
+  return document && !isImporting() && document->canRedo() && !document->strokeActive()
+         && !isResizing();
 }
 
 void TextureEditor::undo()
@@ -315,6 +326,10 @@ void TextureEditor::undo()
   if (m_canvas->strokeActive())
   {
     m_canvas->cancelStroke();
+  }
+  else if (isResizing())
+  {
+    stopResizing();
   }
   else if (canUndo())
   {
@@ -405,6 +420,7 @@ void TextureEditor::setPlaying(const bool playing)
 
   if (playing)
   {
+    stopResizing();
     m_canvas->finishStroke();
     m_playback = Playback{double(m_currentFrame)};
     m_playbackClock.start();
@@ -436,7 +452,7 @@ void TextureEditor::selectAll()
 
 bool TextureEditor::canCopy() const
 {
-  return paintDocument() && !isImporting() && !m_selection.mask().empty()
+  return paintDocument() && !isImporting() && !isResizing() && !m_selection.mask().empty()
          && !hasTextFocus();
 }
 
@@ -464,6 +480,48 @@ void TextureEditor::cut()
       copy();
       eraseSelection();
     }
+  }
+}
+
+bool TextureEditor::isResizing() const
+{
+  return m_canvas->resizing();
+}
+
+void TextureEditor::startResizing()
+{
+  if (const auto* document = paintDocument(); document && !isImporting() && !isResizing())
+  {
+    setPlaying(false);
+
+    // All frames side by side must fit into one image
+    const auto maxWidth = document->animation()
+                            ? std::min(MaxTextureSize, maxFrameWidth(*document))
+                            : MaxTextureSize;
+    const auto maxSize = QSize{
+      std::max(document->width(), maxWidth),
+      std::max(document->height(), MaxTextureSize)};
+    m_resizePanel->setMaxTextureSize(maxSize);
+    m_resizePanel->setTextureSize({document->width(), document->height()});
+    m_canvas->startResizing(maxSize);
+    updateResizing();
+  }
+}
+
+void TextureEditor::stopResizing()
+{
+  m_canvas->stopResizing();
+  updateResizing();
+}
+
+void TextureEditor::applyResizing()
+{
+  if (isResizing())
+  {
+    const auto rect = m_canvas->resizeRect();
+    editLayers([&](auto& document) { return document.resize(rect); });
+    // If the size is still the same
+    stopResizing();
   }
 }
 
@@ -502,6 +560,7 @@ void TextureEditor::startNew()
 
 void TextureEditor::startImport(NamedImage image)
 {
+  stopResizing();
   m_canvas->finishStroke();
   setPlaying(false);
 
@@ -533,7 +592,7 @@ void TextureEditor::startImport(const std::filesystem::path& path)
 bool TextureEditor::canPaste() const
 {
   const auto* mimeData = QGuiApplication::clipboard()->mimeData();
-  return mimeData && (hasCopiedPixels(*mimeData) || hasImage(*mimeData))
+  return mimeData && (hasCopiedPixels(*mimeData) || hasImage(*mimeData)) && !isResizing()
          && !hasTextFocus();
 }
 
@@ -684,7 +743,9 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
   }
 
   // The canvas passes on the keys that it doesn't use
-  if (handleSelectionKey(event) || handleFrameKey(event))
+  if (
+    isResizing() ? handleResizeKey(event)
+                 : handleSelectionKey(event) || handleFrameKey(event))
   {
     return;
   }
@@ -720,6 +781,9 @@ void TextureEditor::keyPressEvent(QKeyEvent* event)
       setTool(PaintTool::Blur);
       return;
     case Qt::Key_C:
+      startResizing();
+      return;
+    case Qt::Key_K:
       m_rampButton->toggle();
       return;
     case Qt::Key_N:
@@ -878,6 +942,14 @@ void TextureEditor::createGui()
   m_toolBar = new PaintToolBar{};
   m_toolOptions = new PaintToolOptions{};
 
+  m_resizePanel = new ResizePanel{};
+
+  // Resizing isn't about the tool, so its fields can take the place of the options
+  // without moving anything
+  m_optionsLayout = new QStackedLayout{};
+  m_optionsLayout->addWidget(m_toolOptions);
+  m_optionsLayout->addWidget(m_resizePanel);
+
   m_colorButton = new ColorButton{};
   m_colorButton->setToolTip(tr("Color"));
   m_colorButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
@@ -962,8 +1034,10 @@ void TextureEditor::createGui()
     "PaintMirrorY.svg",
     tr("Mirror strokes from top to bottom (Y)"));
 
+  m_resizeButton = createOptionButton("TextureEditor_Resize", "PaintResize.svg", {});
+
   m_rampButton = createOptionButton(
-    "TextureEditor_Ramp", "PaintRamp.svg", tr("Make shades of a color (C)"));
+    "TextureEditor_Ramp", "PaintRamp.svg", tr("Make shades of a color (K)"));
   m_rampPanel = new ColorRampPanel{};
   m_rampSlidePanel = new SlidePanel{m_rampPanel};
 
@@ -986,6 +1060,7 @@ void TextureEditor::createGui()
   colorLayout->addWidget(m_colorButton);
   colorLayout->addSpacing(LayoutConstants::MediumHMargin);
   colorLayout->addWidget(m_rampButton);
+  colorLayout->addWidget(m_resizeButton);
   colorLayout->addStretch(1);
   colorLayout->addWidget(m_pixelPerfectButton);
   colorLayout->addWidget(m_tilesButton);
@@ -995,7 +1070,7 @@ void TextureEditor::createGui()
   auto* footerLayout = new QVBoxLayout{};
   footerLayout->setContentsMargins(0, 0, 0, 0);
   footerLayout->setSpacing(0);
-  footerLayout->addWidget(m_toolOptions);
+  footerLayout->addLayout(m_optionsLayout);
   footerLayout->addLayout(toolLayout);
   footerLayout->addLayout(colorLayout);
   footerLayout->addWidget(m_rampSlidePanel);
@@ -1082,6 +1157,33 @@ void TextureEditor::createGui()
   connect(
     m_toolOptions, &PaintToolOptions::finished, this, [&]() { m_canvas->setFocus(); });
 
+  connect(m_resizeButton, &QToolButton::clicked, this, [&](const bool checked) {
+    if (checked)
+    {
+      startResizing();
+    }
+    else
+    {
+      stopResizing();
+    }
+  });
+  connect(m_resizePanel, &ResizePanel::textureSizeChanged, this, [&](const auto& size) {
+    // The top left corner stays where it was dragged
+    const auto& rect = m_canvas->resizeRect();
+    m_canvas->setResizeRect({rect.x, rect.y, size.width(), size.height()});
+  });
+  connect(m_resizePanel, &ResizePanel::accepted, this, [&]() {
+    applyResizing();
+    m_canvas->setFocus();
+  });
+  connect(m_resizePanel, &ResizePanel::cancelled, this, [&]() {
+    stopResizing();
+    m_canvas->setFocus();
+  });
+  connect(m_canvas, &PaintCanvas::resizeRectChanged, this, [&](const auto& rect) {
+    m_resizePanel->setTextureSize({rect.width, rect.height});
+  });
+
   connect(m_colorTable, &ColorTable::colorTableSelected, this, [&](const auto& color) {
     setColor(color);
     m_canvas->setFocus();
@@ -1152,7 +1254,8 @@ void TextureEditor::createGui()
     });
   }
   for (auto* button :
-       {m_rampButton,
+       {m_resizeButton,
+        m_rampButton,
         m_pixelPerfectButton,
         m_tilesButton,
         m_mirrorXButton,
@@ -1342,6 +1445,7 @@ void TextureEditor::connectObservers()
           showFrame();
         }
         m_canvas->documentDidChange(rect);
+        updateDocumentSize();
         updateName();
         updateLayers();
         updateFormMessage();
@@ -1654,6 +1758,7 @@ void TextureEditor::showCurrentTab()
     m_materialName = materialName;
     m_lastMaterialName = materialName;
     m_canvas->setDocument(document);
+    updateDocumentSize();
     m_activeLayer = tab.activeLayer && *tab.activeLayer < document->layers().size()
                       ? *tab.activeLayer
                       : initialLayer(*document);
@@ -1708,6 +1813,7 @@ void TextureEditor::closeMaterial()
       m_paintSession.show(m_materialName, {});
     }
     m_canvas->setDocument(nullptr);
+    updateResizing();
     setSelection({});
     m_layerPanel->setDocument(nullptr, 0);
     m_animationPanel->setDocument(nullptr, 0);
@@ -2045,6 +2151,64 @@ void TextureEditor::setLayerOpacity(const uint8_t opacity, const bool replacesPr
       rect.empty() ? std::nullopt : std::optional{ReplaceableStep::Opacity};
     return merge(undoRect, rect);
   });
+}
+
+/** Shows the fields for the size instead of the options of the tool, or the options. */
+void TextureEditor::updateResizing()
+{
+  auto* page = isResizing() ? static_cast<QWidget*>(m_resizePanel)
+                            : static_cast<QWidget*>(m_toolOptions);
+  m_resizeButton->setChecked(isResizing());
+  if (page != m_optionsLayout->currentWidget())
+  {
+    if (m_resizePanel->isAncestorOf(focusWidget()))
+    {
+      m_canvas->setFocus();
+    }
+    crossFade(*m_footer, m_optionsLayout->geometry());
+    m_optionsLayout->setCurrentWidget(page);
+    emit undoStateChanged();
+  }
+}
+
+/** Updates everything that belongs to the old size if the document has a new one. */
+void TextureEditor::updateDocumentSize()
+{
+  const auto bounds = paintDocument()->bounds();
+  if (bounds != m_documentBounds)
+  {
+    m_documentBounds = bounds;
+    m_resizeButton->setToolTip(
+      tr("Change the size of the texture (C)\nIt has %1 \u00d7 %2 pixels")
+        .arg(bounds.width)
+        .arg(bounds.height));
+    setSelection({});
+    updateResizing();
+    updateFaceOutline();
+  }
+}
+
+/** Returns false if the key does something else. */
+bool TextureEditor::handleResizeKey(QKeyEvent* event)
+{
+  if ((event->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier)
+  {
+    return false;
+  }
+
+  switch (event->key())
+  {
+  case Qt::Key_Return:
+  case Qt::Key_Enter:
+    applyResizing();
+    return true;
+  case Qt::Key_Escape:
+  case Qt::Key_C:
+    stopResizing();
+    return true;
+  default:
+    return false;
+  }
 }
 
 bool TextureEditor::isImporting() const

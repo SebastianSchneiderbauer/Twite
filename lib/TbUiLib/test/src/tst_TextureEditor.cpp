@@ -30,6 +30,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QTimer>
 #include <QToolButton>
 #include <QWindow>
@@ -84,6 +85,7 @@
 #include "kd/vector_utils.h"
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -285,6 +287,125 @@ TEST_CASE("TextureEditor")
 
       map.setCurrentMaterialName("missing");
       CHECK(message->isVisible());
+    }
+
+    SECTION("resizing")
+    {
+      map.setCurrentMaterialName("wall");
+      editor.show();
+
+      using Rect = paint::PaintRect;
+      auto& canvas = editor.canvas();
+      const auto& paintDocument = *session.document("wall");
+      auto* button = editor.findChild<QToolButton*>("TextureEditor_Resize");
+      auto* widthBox = editor.findChild<QSpinBox*>("ResizePanel_Width");
+      auto* heightBox = editor.findChild<QSpinBox*>("ResizePanel_Height");
+      auto* options = editor.findChild<PaintToolOptions*>();
+      REQUIRE(button != nullptr);
+      REQUIRE(widthBox != nullptr);
+      REQUIRE(heightBox != nullptr);
+      REQUIRE(options != nullptr);
+
+      editor.setColor(QColor{255, 0, 0});
+      editor.setTool(PaintTool::Pencil);
+      QTest::mouseClick(&canvas, Qt::LeftButton, {}, positionOf(canvas, 2, 1));
+      REQUIRE(pixel(paintDocument, 2, 1) == Red);
+      editor.selectAll();
+
+      QTest::keyClick(&canvas, Qt::Key_C);
+      REQUIRE(editor.isResizing());
+      CHECK(button->isChecked());
+      CHECK(widthBox->isVisible());
+      CHECK(!options->isVisible());
+      CHECK(widthBox->value() == 8);
+      CHECK(heightBox->value() == 4);
+      CHECK(!editor.canCopy());
+
+      SECTION("dragging a corner")
+      {
+        const auto zoom = int(std::lround(canvas.zoom()));
+        const auto corner = positionOf(canvas, 0, 0) - QPoint{1, 1};
+        drag(canvas, corner, corner + QPoint{zoom, -2 * zoom});
+        CHECK(widthBox->value() == 7);
+        CHECK(heightBox->value() == 6);
+        CHECK(paintDocument.bounds() == Rect{0, 0, 8, 4});
+
+        QTest::keyClick(&canvas, Qt::Key_Return);
+        CHECK(!editor.isResizing());
+        CHECK(!button->isChecked());
+        CHECK(options->isVisible());
+        CHECK(paintDocument.bounds() == Rect{0, 0, 7, 6});
+        CHECK(pixel(paintDocument, 1, 3) == Red);
+        CHECK(pixel(paintDocument, 1, 1) == RgbaB{0, 0, 0, 0});
+        CHECK(editor.selection().empty());
+
+        // One step brings back the size and what was cut off
+        editor.undo();
+        CHECK(paintDocument.bounds() == Rect{0, 0, 8, 4});
+        CHECK(pixel(paintDocument, 2, 1) == Red);
+        CHECK(pixel(paintDocument, 0, 0) == Blue);
+        editor.redo();
+        CHECK(paintDocument.bounds() == Rect{0, 0, 7, 6});
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, positionOf(canvas, 6, 5));
+      }
+
+      SECTION("typing a size")
+      {
+        widthBox->setFocus();
+        widthBox->selectAll();
+        QTest::keyClicks(widthBox, "12");
+        CHECK(canvas.resizeRect() == Rect{0, 0, 12, 4});
+        QTest::keyClick(widthBox, Qt::Key_Return);
+        CHECK(!editor.isResizing());
+        CHECK(paintDocument.bounds() == Rect{0, 0, 12, 4});
+        CHECK(pixel(paintDocument, 2, 1) == Red);
+        CHECK(session.isModified("wall"));
+      }
+
+      SECTION("can be cancelled")
+      {
+        heightBox->setValue(9);
+        SECTION("with Escape")
+        {
+          QTest::keyClick(&canvas, Qt::Key_Escape);
+        }
+        SECTION("with C")
+        {
+          QTest::keyClick(&canvas, Qt::Key_C);
+        }
+        SECTION("with the button")
+        {
+          button->click();
+        }
+        SECTION("with undo")
+        {
+          CHECK(editor.canUndo());
+          editor.undo();
+          CHECK(pixel(paintDocument, 2, 1) == Red);
+        }
+        SECTION("by choosing a tool")
+        {
+          QTest::keyClick(&canvas, Qt::Key_E);
+          CHECK(editor.tool() == PaintTool::Eraser);
+        }
+        SECTION("by showing another texture")
+        {
+          map.setCurrentMaterialName("floor");
+          editor.openMaterial("floor");
+        }
+        CHECK(!editor.isResizing());
+        CHECK(!button->isChecked());
+        CHECK(!widthBox->isVisible());
+        CHECK(paintDocument.bounds() == Rect{0, 0, 8, 4});
+      }
+
+      SECTION("is not a step if the size stays the same")
+      {
+        QTest::keyClick(&canvas, Qt::Key_Return);
+        CHECK(!editor.isResizing());
+        editor.undo();
+        CHECK(pixel(paintDocument, 2, 1) == Blue);
+      }
     }
 
     SECTION("layers")
@@ -2116,7 +2237,7 @@ TEST_CASE("TextureEditor")
           REQUIRE(colorTable != nullptr);
 
           // It starts with shades of the current colour
-          QTest::keyClick(&canvas, Qt::Key_C);
+          QTest::keyClick(&canvas, Qt::Key_K);
           CHECK(button->isChecked());
           const auto [dark, light] = paint::suggestRampEnds(Red);
           CHECK(panel->settings().from == dark);
