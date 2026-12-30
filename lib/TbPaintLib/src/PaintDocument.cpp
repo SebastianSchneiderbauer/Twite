@@ -33,8 +33,25 @@ PaintLayer::PaintLayer(
   : m_name{std::move(name)}
   , m_visible{visible}
   , m_opacity{opacity}
-  , m_image{std::make_shared<PaintImage>(std::move(image))}
+  , m_images{std::make_shared<PaintImage>(std::move(image))}
 {
+}
+
+PaintLayer::PaintLayer(
+  std::string name,
+  std::vector<PaintImage> frames,
+  const bool visible,
+  const uint8_t opacity)
+  : m_name{std::move(name)}
+  , m_visible{visible}
+  , m_opacity{opacity}
+{
+  contract_pre(!frames.empty());
+
+  for (auto& frame : frames)
+  {
+    m_images.push_back(std::make_shared<PaintImage>(std::move(frame)));
+  }
 }
 
 const std::string& PaintLayer::name() const
@@ -52,9 +69,16 @@ uint8_t PaintLayer::opacity() const
   return m_opacity;
 }
 
-const PaintImage& PaintLayer::image() const
+const PaintImage& PaintLayer::image(const size_t frame) const
 {
-  return *m_image;
+  contract_pre(frame < m_images.size());
+
+  return *m_images[frame];
+}
+
+size_t PaintLayer::frameCount() const
+{
+  return m_images.size();
 }
 
 PaintDocument::PaintDocument(PaintImage image, std::string layerName)
@@ -64,15 +88,21 @@ PaintDocument::PaintDocument(PaintImage image, std::string layerName)
   m_layers.push_back(PaintLayer{std::move(layerName), std::move(image)});
 }
 
-PaintDocument::PaintDocument(std::vector<PaintLayer> layers)
+PaintDocument::PaintDocument(
+  std::vector<PaintLayer> layers, std::optional<AnimationSettings> animation)
   : m_layers{std::move(layers)}
+  , m_animation{std::move(animation)}
 {
   contract_pre(!m_layers.empty());
 
   m_width = m_layers.front().image().width();
   m_height = m_layers.front().image().height();
+  contract_pre(m_animation || frameCount() == 1);
   contract_pre(std::ranges::all_of(m_layers, [&](const auto& layer) {
-    return layer.image().bounds() == bounds();
+    return layer.frameCount() == frameCount()
+           && std::ranges::all_of(layer.m_images, [&](const auto& image) {
+                return image->bounds() == bounds();
+              });
   }));
 }
 
@@ -103,7 +133,8 @@ PaintRect PaintDocument::addLayer(const size_t index, std::string name)
   auto layers = m_layers;
   layers.insert(
     layers.begin() + std::ptrdiff_t(index),
-    PaintLayer{std::move(name), PaintImage{m_width, m_height}});
+    PaintLayer{
+      std::move(name), std::vector(frameCount(), PaintImage{m_width, m_height})});
   return changeLayers(std::move(layers));
 }
 
@@ -149,12 +180,17 @@ PaintRect PaintDocument::mergeLayerDown(const size_t index)
   const auto& lower = m_layers[index - 1];
   contract_pre(upper.m_visible && lower.m_visible);
 
-  auto pixels = std::vector<unsigned char>(size_t(m_width) * size_t(m_height) * 4);
-  lower.m_image->blendOver(pixels, bounds(), lower.m_opacity);
-  upper.m_image->blendOver(pixels, bounds(), upper.m_opacity);
+  auto frames = std::vector<PaintImage>{};
+  for (size_t i = 0; i < frameCount(); ++i)
+  {
+    auto pixels = std::vector<unsigned char>(size_t(m_width) * size_t(m_height) * 4);
+    lower.m_images[i]->blendOver(pixels, bounds(), lower.m_opacity);
+    upper.m_images[i]->blendOver(pixels, bounds(), upper.m_opacity);
+    frames.emplace_back(m_width, m_height, pixels);
+  }
 
   auto layers = m_layers;
-  layers[index - 1] = PaintLayer{lower.m_name, PaintImage{m_width, m_height, pixels}};
+  layers[index - 1] = PaintLayer{lower.m_name, std::move(frames)};
   layers.erase(layers.begin() + std::ptrdiff_t(index));
   return changeLayers(std::move(layers));
 }
@@ -200,17 +236,100 @@ PaintRect PaintDocument::setLayerOpacity(const size_t index, const uint8_t opaci
   return changeLayers(std::move(layers));
 }
 
+size_t PaintDocument::frameCount() const
+{
+  return m_layers.front().frameCount();
+}
+
+const std::optional<AnimationSettings>& PaintDocument::animation() const
+{
+  return m_animation;
+}
+
+PaintRect PaintDocument::setAnimation(const AnimationSettings& animation)
+{
+  if (m_animation != animation)
+  {
+    changeLayers(m_layers, animation);
+  }
+  return {};
+}
+
+PaintRect PaintDocument::removeAnimation()
+{
+  if (!m_animation)
+  {
+    return {};
+  }
+
+  auto layers = m_layers;
+  for (auto& layer : layers)
+  {
+    layer.m_images.resize(1);
+  }
+  return changeLayers(std::move(layers), std::nullopt);
+}
+
+PaintRect PaintDocument::addFrame(const size_t index)
+{
+  contract_pre(index <= frameCount());
+
+  return changeFrames([&](auto& images) {
+    images.insert(
+      images.begin() + std::ptrdiff_t(index),
+      std::make_shared<PaintImage>(m_width, m_height));
+  });
+}
+
+PaintRect PaintDocument::duplicateFrame(const size_t index)
+{
+  contract_pre(index < frameCount());
+
+  return changeFrames([&](auto& images) {
+    images.insert(
+      images.begin() + std::ptrdiff_t(index) + 1,
+      std::make_shared<PaintImage>(*images[index]));
+  });
+}
+
+PaintRect PaintDocument::removeFrame(const size_t index)
+{
+  contract_pre(index < frameCount());
+  contract_pre(frameCount() > 1);
+
+  return changeFrames(
+    [&](auto& images) { images.erase(images.begin() + std::ptrdiff_t(index)); });
+}
+
+PaintRect PaintDocument::moveFrame(const size_t index, const size_t newIndex)
+{
+  contract_pre(index < frameCount());
+  contract_pre(newIndex < frameCount());
+
+  if (index == newIndex)
+  {
+    return {};
+  }
+
+  return changeFrames([&](auto& images) {
+    auto image = std::move(images[index]);
+    images.erase(images.begin() + std::ptrdiff_t(index));
+    images.insert(images.begin() + std::ptrdiff_t(newIndex), std::move(image));
+  });
+}
+
 bool PaintDocument::strokeActive() const
 {
   return m_stroke.has_value();
 }
 
-void PaintDocument::beginStroke(const size_t layerIndex)
+void PaintDocument::beginStroke(const size_t layerIndex, const size_t frame)
 {
   contract_pre(!strokeActive());
   contract_pre(layerIndex < m_layers.size());
+  contract_pre(frame < frameCount());
 
-  const auto& image = m_layers[layerIndex].m_image;
+  const auto& image = m_layers[layerIndex].m_images[frame];
   m_stroke = Stroke{image, *image, {}};
 }
 
@@ -302,6 +421,7 @@ PaintRect PaintDocument::undo()
       },
       [&](const LayerStep& step) {
         m_layers = step.before;
+        m_animation = step.animationBefore;
         return bounds();
       }),
     m_steps[m_position]);
@@ -320,21 +440,34 @@ PaintRect PaintDocument::redo()
       },
       [&](const LayerStep& layerStep) {
         m_layers = layerStep.after;
+        m_animation = layerStep.animationAfter;
         return bounds();
       }),
     step);
 }
 
-std::vector<unsigned char> PaintDocument::flatten(const PaintRect& rect) const
+std::optional<size_t> PaintDocument::undoFrame() const
+{
+  return canUndo() ? changedFrame(m_steps[m_position - 1]) : std::nullopt;
+}
+
+std::optional<size_t> PaintDocument::redoFrame() const
+{
+  return canRedo() ? changedFrame(m_steps[m_position]) : std::nullopt;
+}
+
+std::vector<unsigned char> PaintDocument::flatten(
+  const PaintRect& rect, const size_t frame) const
 {
   contract_pre(bounds().contains(rect));
+  contract_pre(frame < frameCount());
 
   auto result = std::vector<unsigned char>(size_t(rect.width) * size_t(rect.height) * 4);
   for (const auto& layer : m_layers)
   {
     if (layer.m_visible)
     {
-      layer.m_image->blendOver(result, rect, layer.m_opacity);
+      layer.m_images[frame]->blendOver(result, rect, layer.m_opacity);
     }
   }
   return result;
@@ -342,11 +475,48 @@ std::vector<unsigned char> PaintDocument::flatten(const PaintRect& rect) const
 
 PaintRect PaintDocument::changeLayers(std::vector<PaintLayer> layers)
 {
+  return changeLayers(std::move(layers), m_animation);
+}
+
+PaintRect PaintDocument::changeLayers(
+  std::vector<PaintLayer> layers, std::optional<AnimationSettings> animation)
+{
   contract_pre(!strokeActive());
 
-  addStep(LayerStep{m_layers, layers});
+  addStep(LayerStep{m_layers, layers, m_animation, animation});
   m_layers = std::move(layers);
+  m_animation = std::move(animation);
   return bounds();
+}
+
+/** Changes the images of every layer in the same way. */
+PaintRect PaintDocument::changeFrames(
+  const std::function<void(std::vector<std::shared_ptr<PaintImage>>&)>& change)
+{
+  contract_pre(m_animation);
+
+  auto layers = m_layers;
+  for (auto& layer : layers)
+  {
+    change(layer.m_images);
+  }
+  return changeLayers(std::move(layers));
+}
+
+std::optional<size_t> PaintDocument::changedFrame(const Step& step) const
+{
+  if (const auto* pixelStep = std::get_if<PixelStep>(&step))
+  {
+    for (const auto& layer : m_layers)
+    {
+      const auto it = std::ranges::find(layer.m_images, pixelStep->image);
+      if (it != layer.m_images.end())
+      {
+        return size_t(it - layer.m_images.begin());
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 void PaintDocument::addStep(Step step)
@@ -368,20 +538,26 @@ PaintDocument cropRepeated(const PaintDocument& document, const PaintRect& area)
   auto layers = std::vector<PaintLayer>{};
   for (const auto& layer : document.layers())
   {
-    const auto& source = layer.image();
-    auto image = PaintImage{area.width, area.height};
-    for (auto y = 0; y < area.height; ++y)
+    auto frames = std::vector<PaintImage>{};
+    for (size_t i = 0; i < layer.frameCount(); ++i)
     {
-      const auto sourceY = wrapPosition(area.y + y, source.height());
-      for (auto x = 0; x < area.width; ++x)
+      const auto& source = layer.image(i);
+      auto image = PaintImage{area.width, area.height};
+      for (auto y = 0; y < area.height; ++y)
       {
-        const auto sourceX = wrapPosition(area.x + x, source.width());
-        image.setPixel(x, y, source.pixel(sourceX, sourceY));
+        const auto sourceY = wrapPosition(area.y + y, source.height());
+        for (auto x = 0; x < area.width; ++x)
+        {
+          const auto sourceX = wrapPosition(area.x + x, source.width());
+          image.setPixel(x, y, source.pixel(sourceX, sourceY));
+        }
       }
+      frames.push_back(std::move(image));
     }
-    layers.emplace_back(layer.name(), std::move(image), layer.visible(), layer.opacity());
+    layers.emplace_back(
+      layer.name(), std::move(frames), layer.visible(), layer.opacity());
   }
-  return PaintDocument{std::move(layers)};
+  return PaintDocument{std::move(layers), document.animation()};
 }
 
 } // namespace tb::paint

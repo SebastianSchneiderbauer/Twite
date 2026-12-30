@@ -46,18 +46,20 @@ PaintRect fill(
   PaintDocument& document,
   const size_t layerIndex,
   const PaintRect& rect,
-  const RgbaB& color)
+  const RgbaB& color,
+  const size_t frame = 0)
 {
-  document.beginStroke(layerIndex);
+  document.beginStroke(layerIndex, frame);
   const auto changed =
     document.draw([&](auto& image) { return image.fillRect(rect, color); });
   document.endStroke();
   return changed;
 }
 
-RgbaB flattenedPixel(const PaintDocument& document, const int x, const int y)
+RgbaB flattenedPixel(
+  const PaintDocument& document, const int x, const int y, const size_t frame = 0)
 {
-  const auto pixels = document.flatten({x, y, 1, 1});
+  const auto pixels = document.flatten({x, y, 1, 1}, frame);
   return RgbaB{pixels[0], pixels[1], pixels[2], pixels[3]};
 }
 
@@ -102,6 +104,124 @@ TEST_CASE("PaintDocument")
     REQUIRE(document.layers().size() == 3);
     CHECK(document.layers()[1].opacity() == 100);
     CHECK(document.flatten(bounds) == before);
+  }
+
+  SECTION("animation")
+  {
+    const auto settings = AnimationSettings{4.0, 1.0, 2.0, 3.0};
+    const auto frameColors = [&]() {
+      auto result = std::vector<RgbaB>{};
+      for (size_t i = 0; i < document.frameCount(); ++i)
+      {
+        result.push_back(flattenedPixel(document, 0, 0, i));
+      }
+      return result;
+    };
+    using Colors = std::vector<RgbaB>;
+    const auto Clear = RgbaB{0, 0, 0, 0};
+
+    CHECK(document.frameCount() == 1);
+    CHECK(document.animation() == std::nullopt);
+    CHECK(document.removeAnimation().empty());
+    CHECK(!document.isModified());
+
+    CHECK(document.setAnimation(settings).empty());
+    CHECK(document.animation() == settings);
+    CHECK(document.frameCount() == 1);
+    CHECK(document.isModified());
+
+    // the same settings are not another step
+    document.markAsSaved();
+    document.setAnimation(settings);
+    CHECK(!document.isModified());
+
+    SECTION("settings can be undone")
+    {
+      document.setAnimation({});
+      CHECK(document.undo() == bounds);
+      CHECK(document.animation() == settings);
+      document.undo();
+      CHECK(document.animation() == std::nullopt);
+      document.redo();
+      CHECK(document.animation() == settings);
+    }
+
+    SECTION("frames can be added, moved and removed")
+    {
+      CHECK(document.duplicateFrame(0) == bounds);
+      fill(document, 0, bounds, Red, 1);
+      CHECK(frameColors() == Colors{Blue, Red});
+
+      CHECK(document.addFrame(1) == bounds);
+      CHECK(frameColors() == Colors{Blue, Clear, Red});
+
+      CHECK(document.moveFrame(0, 2) == bounds);
+      CHECK(frameColors() == Colors{Clear, Red, Blue});
+      CHECK(document.moveFrame(1, 1).empty());
+
+      CHECK(document.removeFrame(0) == bounds);
+      CHECK(frameColors() == Colors{Red, Blue});
+
+      document.undo();
+      document.undo();
+      CHECK(frameColors() == Colors{Blue, Clear, Red});
+      document.undo();
+      CHECK(document.undoFrame() == 1);
+      document.undo();
+      CHECK(frameColors() == Colors{Blue, Blue});
+      CHECK(document.undoFrame() == std::nullopt);
+      CHECK(document.redoFrame() == 1);
+      document.undo();
+      CHECK(frameColors() == Colors{Blue});
+      CHECK(document.redoFrame() == std::nullopt);
+
+      while (document.canRedo())
+      {
+        document.redo();
+      }
+      CHECK(frameColors() == Colors{Red, Blue});
+    }
+
+    SECTION("every layer has all frames")
+    {
+      document.duplicateFrame(0);
+      document.addLayer(1, "Top");
+      fill(document, 1, {0, 0, 1, 1}, Green, 1);
+      CHECK(document.layers()[1].frameCount() == 2);
+      CHECK(frameColors() == Colors{Blue, Green});
+
+      document.setLayerVisible(1, false);
+      CHECK(frameColors() == Colors{Blue, Blue});
+      document.setLayerVisible(1, true);
+
+      document.mergeLayerDown(1);
+      CHECK(document.layers().size() == 1);
+      CHECK(frameColors() == Colors{Blue, Green});
+    }
+
+    SECTION("removeAnimation keeps the first frame")
+    {
+      document.addFrame(0);
+      fill(document, 0, bounds, Green, 0);
+      CHECK(document.removeAnimation() == bounds);
+      CHECK(frameColors() == Colors{Green});
+      CHECK(document.animation() == std::nullopt);
+
+      document.undo();
+      CHECK(frameColors() == Colors{Green, Blue});
+      CHECK(document.animation() == settings);
+    }
+
+    SECTION("cropRepeated keeps it")
+    {
+      document.addFrame(1);
+      fill(document, 0, bounds, Red, 1);
+      const auto cropped = cropRepeated(document, {3, 1, 2, 2});
+      CHECK(cropped.animation() == settings);
+      REQUIRE(cropped.frameCount() == 2);
+      CHECK(flattenedPixel(cropped, 1, 1, 0) == Blue);
+      CHECK(flattenedPixel(cropped, 1, 1, 1) == Red);
+    }
   }
 
   SECTION("constructor with layers")

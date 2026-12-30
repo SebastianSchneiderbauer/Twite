@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "paint/AnimationSettings.h"
 #include "paint/PaintImage.h"
 #include "paint/PaintRect.h"
 
@@ -42,17 +43,26 @@ private:
   bool m_visible = true;
   uint8_t m_opacity = 255;
 
-  // Shared with the undo history, which keeps the images of removed layers
-  std::shared_ptr<PaintImage> m_image;
+  // One per frame, never empty. Shared with the undo history, which keeps the images of
+  // removed layers and frames.
+  std::vector<std::shared_ptr<PaintImage>> m_images;
 
 public:
   PaintLayer(
     std::string name, PaintImage image, bool visible = true, uint8_t opacity = 255);
 
+  /** There must be at least one frame. */
+  PaintLayer(
+    std::string name,
+    std::vector<PaintImage> frames,
+    bool visible = true,
+    uint8_t opacity = 255);
+
   const std::string& name() const;
   bool visible() const;
   uint8_t opacity() const;
-  const PaintImage& image() const;
+  const PaintImage& image(size_t frame = 0) const;
+  size_t frameCount() const;
 };
 
 /**
@@ -62,6 +72,9 @@ public:
  * flattened again. Pixels can only be changed during a stroke, and each stroke is one
  * step in the undo history. Changes to the layers themselves are one step each, and
  * cannot be made during a stroke.
+ *
+ * An animated document has frames, and each layer has one image per frame. Its frames and
+ * settings are changed like the layers.
  */
 class PaintDocument
 {
@@ -78,6 +91,8 @@ private:
   {
     std::vector<PaintLayer> before;
     std::vector<PaintLayer> after;
+    std::optional<AnimationSettings> animationBefore;
+    std::optional<AnimationSettings> animationAfter;
   };
 
   using Step = std::variant<PixelStep, LayerStep>;
@@ -95,6 +110,9 @@ private:
   // From bottom to top, never empty
   std::vector<PaintLayer> m_layers;
 
+  // Only an animated document can have several frames
+  std::optional<AnimationSettings> m_animation;
+
   // Steps before the position can be undone, the others can be redone
   std::vector<Step> m_steps;
   size_t m_position = 0;
@@ -110,8 +128,13 @@ public:
   /** Creates a document with one layer. */
   explicit PaintDocument(PaintImage image, std::string layerName = DefaultLayerName);
 
-  /** The layers from bottom to top. There must be at least one, all of the same size. */
-  explicit PaintDocument(std::vector<PaintLayer> layers);
+  /**
+   * The layers from bottom to top. There must be at least one, all of the same size and
+   * with the same number of frames.
+   */
+  explicit PaintDocument(
+    std::vector<PaintLayer> layers,
+    std::optional<AnimationSettings> animation = std::nullopt);
 
   PaintDocument(const PaintDocument&) = delete;
   PaintDocument& operator=(const PaintDocument&) = delete;
@@ -145,8 +168,32 @@ public:
   PaintRect setLayerVisible(size_t index, bool visible);
   PaintRect setLayerOpacity(size_t index, uint8_t opacity);
 
+  /** Always 1 unless the document is animated. */
+  size_t frameCount() const;
+
+  /** Nothing if the document is not animated. */
+  const std::optional<AnimationSettings>& animation() const;
+
+  /** Also turns the document into an animated one with a single frame. */
+  PaintRect setAnimation(const AnimationSettings& animation);
+
+  /** Keeps only the first frame. */
+  PaintRect removeAnimation();
+
+  /** Inserts a transparent frame so that it has the given index. */
+  PaintRect addFrame(size_t index);
+
+  /** Inserts a copy of a frame after it. */
+  PaintRect duplicateFrame(size_t index);
+
+  /** The last remaining frame cannot be removed. */
+  PaintRect removeFrame(size_t index);
+
+  /** Moves a frame so that it has the given new index. */
+  PaintRect moveFrame(size_t index, size_t newIndex);
+
   bool strokeActive() const;
-  void beginStroke(size_t layerIndex);
+  void beginStroke(size_t layerIndex, size_t frame = 0);
 
   /** Draws on the layer of the current stroke. The function returns what it changed. */
   PaintRect draw(const std::function<PaintRect(PaintImage&)>& draw);
@@ -183,14 +230,23 @@ public:
   PaintRect undo();
   PaintRect redo();
 
+  /** The frame whose pixels undo or redo would change, if it's a single one. */
+  std::optional<size_t> undoFrame() const;
+  std::optional<size_t> redoFrame() const;
+
   /**
    * Merges the given rectangle of all visible layers into RGBA pixels, see PaintImage for
    * the format. The rectangle must lie within the document.
    */
-  std::vector<unsigned char> flatten(const PaintRect& rect) const;
+  std::vector<unsigned char> flatten(const PaintRect& rect, size_t frame = 0) const;
 
 private:
   PaintRect changeLayers(std::vector<PaintLayer> layers);
+  PaintRect changeLayers(
+    std::vector<PaintLayer> layers, std::optional<AnimationSettings> animation);
+  PaintRect changeFrames(
+    const std::function<void(std::vector<std::shared_ptr<PaintImage>>&)>& change);
+  std::optional<size_t> changedFrame(const Step& step) const;
   void addStep(Step step);
 };
 
