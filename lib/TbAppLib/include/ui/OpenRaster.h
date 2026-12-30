@@ -22,6 +22,7 @@
 #include "base/Result.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,9 @@ namespace tb::ui
 /**
  * Returns the contents of an OpenRaster file (.ora) with all layers of the given
  * document. Krita and GIMP can open such files, see https://www.openraster.org.
+ *
+ * If the document has several frames, there is one group of layers per frame. The file
+ * doesn't contain the settings of the animation.
  */
 Result<std::string> encodeOpenRaster(const paint::PaintDocument& document);
 
@@ -43,6 +47,8 @@ Result<std::string> encodeOpenRaster(const paint::PaintDocument& document);
  * Reads an OpenRaster file. Groups are resolved into their layers, and layers are cut off
  * at the edges of the image. Fails if the file needs something that paint documents don't
  * have, such as blend modes, because saving the document would lose it.
+ *
+ * A document with frames has the default settings for its animation.
  */
 Result<paint::PaintDocument> decodeOpenRaster(std::string_view contents);
 
@@ -52,6 +58,24 @@ Result<paint::PaintDocument> decodeOpenRaster(std::string_view contents);
  * textures_src/base/wall.ora. For other textures, it's the same folder.
  */
 std::filesystem::path layerSourcePath(
+  const std::filesystem::path& texturePath, const std::filesystem::path& textureFolder);
+
+struct AnimationPaths
+{
+  /** The folder for everything that all animated textures share. */
+  std::filesystem::path folder;
+
+  /** The image with all frames side by side. */
+  std::filesystem::path strip;
+};
+
+/**
+ * Where the frames of the given animated texture are kept, in a folder beside the texture
+ * folder so that they aren't textures themselves: textures/base/wall.png has its frames
+ * in textures_anim/base/wall.png. Returns nothing if the texture isn't in the given
+ * texture folder.
+ */
+std::optional<AnimationPaths> animationPaths(
   const std::filesystem::path& texturePath, const std::filesystem::path& textureFolder);
 
 } // namespace tb::ui

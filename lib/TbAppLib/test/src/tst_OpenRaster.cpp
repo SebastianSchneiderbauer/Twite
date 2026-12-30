@@ -117,6 +117,33 @@ TEST_CASE("encodeOpenRaster")
     }
   }
 
+  SECTION("frames can be read again")
+  {
+    auto frames = std::vector<paint::PaintImage>{};
+    frames.push_back(filled(5, 3, Red));
+    frames.push_back(filled(5, 3, Blue));
+    auto animatedLayers = std::vector<paint::PaintLayer>{};
+    animatedLayers.emplace_back("Bottom", frames);
+    animatedLayers.emplace_back("Top", std::move(frames), false, uint8_t(51));
+    const auto animated =
+      paint::PaintDocument{std::move(animatedLayers), paint::AnimationSettings{}};
+
+    const auto decoded =
+      encodeOpenRaster(animated)
+      | kdl::and_then([](const auto& data) { return decodeOpenRaster(data); })
+      | kdl::value();
+    CHECK(decoded.frameCount() == 2);
+    CHECK(decoded.animation() == paint::AnimationSettings{});
+    REQUIRE(decoded.layers().size() == 2);
+    CHECK(decoded.layers()[0].name() == "Bottom");
+    CHECK(decoded.layers()[0].image(0).pixel(4, 2) == Red);
+    CHECK(decoded.layers()[0].image(1).pixel(4, 2) == Blue);
+    CHECK(decoded.layers()[1].name() == "Top");
+    CHECK(!decoded.layers()[1].visible());
+    CHECK(decoded.layers()[1].opacity() == 51);
+    CHECK(decoded.layers()[1].image(1).pixel(4, 2) == Blue);
+  }
+
   SECTION("keeps every opacity")
   {
     for (auto opacity = 0; opacity < 256; ++opacity)
@@ -167,6 +194,31 @@ TEST_CASE("decodeOpenRaster")
     CHECK(top.image().pixel(3, 1) == Clear);
   }
 
+  SECTION("only reads a file as an animation if every group is a frame")
+  {
+    const auto document = decodeOpenRaster(makeOra(R"(<image w="4" h="4"><stack>
+      <stack name="Frame 1"><layer name="A" src="data/red.png"/></stack>
+      <stack name="Frame 2"><layer name="B" src="data/blue.png"/></stack>
+      <layer name="C" src="data/blue.png"/></stack></image>)"))
+                          | kdl::value();
+    CHECK(document.frameCount() == 1);
+    CHECK(document.animation() == std::nullopt);
+    CHECK(document.layers().size() == 3);
+  }
+
+  SECTION("refuses frames with different layers")
+  {
+    CHECK(decodeOpenRaster(makeOra(R"(<image w="4" h="4"><stack>
+      <stack name="Frame 1"><layer name="A" src="data/red.png"/></stack>
+      <stack name="Frame 2"><layer name="B" src="data/blue.png"/></stack>
+      </stack></image>)"))
+            .is_error());
+    CHECK(decodeOpenRaster(makeOra(R"(<image w="4" h="4"><stack>
+      <stack name="Frame 1"><layer name="A" src="data/red.png"/></stack>
+      <stack name="Frame 2"/></stack></image>)"))
+            .is_error());
+  }
+
   SECTION("refuses what a paint document cannot hold")
   {
     CHECK(decodeOpenRaster(makeOra(R"(<image w="4" h="4"><stack>
@@ -206,6 +258,17 @@ TEST_CASE("layerSourcePath")
     == "textures/game/Textures_src/wall.v2.ora");
   CHECK(layerSourcePath("game/models/wall.png", "textures") == "game/models/wall.ora");
   CHECK(layerSourcePath("game/textures", "textures") == "game/textures.ora");
+}
+
+TEST_CASE("animationPaths")
+{
+  const auto paths = animationPaths("game/Textures/base/wall.v2.tga", "textures");
+  REQUIRE(paths);
+  CHECK(paths->folder == "game/Textures_anim");
+  CHECK(paths->strip == "game/Textures_anim/base/wall.v2.png");
+
+  // the strip would replace the texture itself
+  CHECK(animationPaths("game/models/wall.png", "textures") == std::nullopt);
 }
 
 } // namespace tb::ui

@@ -82,9 +82,36 @@ Result<std::string> encodeThumbnail(
   return encodePng(width, height, std::move(result));
 }
 
-std::string layerFileName(const size_t index)
+std::string layerFileName(const size_t index, const size_t frame)
 {
-  return fmt::format("data/layer{}.png", index);
+  // Files without an animation keep the names that they always had
+  return frame == 0 ? fmt::format("data/layer{}.png", index)
+                    : fmt::format("data/frame{}_layer{}.png", frame + 1, index);
+}
+
+std::string frameName(const size_t frame)
+{
+  return fmt::format("Frame {}", frame + 1);
+}
+
+void addLayers(
+  tinyxml2::XMLElement& stack, const paint::PaintDocument& document, const size_t frame)
+{
+  // The topmost layer comes first
+  for (auto i = document.layers().size(); i > 0; --i)
+  {
+    const auto& layer = document.layers()[i - 1];
+    auto* element = stack.GetDocument()->NewElement("layer");
+    element->SetAttribute("name", layer.name().c_str());
+    element->SetAttribute("src", layerFileName(i - 1, frame).c_str());
+    element->SetAttribute("x", 0);
+    element->SetAttribute("y", 0);
+    element->SetAttribute(
+      "opacity", fmt::format("{:.6f}", double(layer.opacity()) / 255.0).c_str());
+    element->SetAttribute("visibility", layer.visible() ? "visible" : "hidden");
+    element->SetAttribute("composite-op", std::string{NormalBlending}.c_str());
+    stack.InsertEndChild(element);
+  }
 }
 
 std::string makeStackXml(const paint::PaintDocument& document)
@@ -101,20 +128,21 @@ std::string makeStackXml(const paint::PaintDocument& document)
   auto* stack = xml.NewElement("stack");
   image->InsertEndChild(stack);
 
-  // The topmost layer comes first
-  for (auto i = document.layers().size(); i > 0; --i)
+  if (document.frameCount() == 1)
   {
-    const auto& layer = document.layers()[i - 1];
-    auto* element = xml.NewElement("layer");
-    element->SetAttribute("name", layer.name().c_str());
-    element->SetAttribute("src", layerFileName(i - 1).c_str());
-    element->SetAttribute("x", 0);
-    element->SetAttribute("y", 0);
-    element->SetAttribute(
-      "opacity", fmt::format("{:.6f}", double(layer.opacity()) / 255.0).c_str());
-    element->SetAttribute("visibility", layer.visible() ? "visible" : "hidden");
-    element->SetAttribute("composite-op", std::string{NormalBlending}.c_str());
-    stack->InsertEndChild(element);
+    addLayers(*stack, document, 0);
+  }
+  else
+  {
+    for (size_t frame = 0; frame < document.frameCount(); ++frame)
+    {
+      auto* group = xml.NewElement("stack");
+      group->SetAttribute("name", frameName(frame).c_str());
+      // Other programs show everything at once, so they should only see the first frame
+      group->SetAttribute("visibility", frame == 0 ? "visible" : "hidden");
+      addLayers(*group, document, frame);
+      stack->InsertEndChild(group);
+    }
   }
 
   auto printer = tinyxml2::XMLPrinter{};
@@ -347,6 +375,120 @@ private:
   }
 };
 
+/** The groups with the frames of an animation, or nothing if there are other elements. */
+std::vector<const tinyxml2::XMLElement*> findFrames(const tinyxml2::XMLElement& stack)
+{
+  auto result = std::vector<const tinyxml2::XMLElement*>{};
+  for (const auto* element = stack.FirstChildElement(); element;
+       element = element->NextSiblingElement())
+  {
+    const auto type = std::string_view{element->Name()};
+    if (type == "stack" && attribute(*element, "name", "") == frameName(result.size()))
+    {
+      result.push_back(element);
+    }
+    else if (type == "stack" || type == "layer")
+    {
+      return {};
+    }
+  }
+  return result.size() > 1 ? result : std::vector<const tinyxml2::XMLElement*>{};
+}
+
+/** Makes one animated document from one document per frame. */
+Result<paint::PaintDocument> combineFrames(
+  const std::vector<paint::PaintDocument>& documents)
+{
+  const auto haveSameLayers = [](const auto& lhs, const auto& rhs) {
+    return std::ranges::equal(
+      lhs.layers(), rhs.layers(), [](const auto& lhsLayer, const auto& rhsLayer) {
+        return lhsLayer.name() == rhsLayer.name()
+               && lhsLayer.visible() == rhsLayer.visible()
+               && lhsLayer.opacity() == rhsLayer.opacity();
+      });
+  };
+  if (!std::ranges::all_of(documents, [&](const auto& document) {
+        return haveSameLayers(document, documents.front());
+      }))
+  {
+    return Error{"The frames have different layers"};
+  }
+
+  auto layers = std::vector<paint::PaintLayer>{};
+  for (size_t i = 0; i < documents.front().layers().size(); ++i)
+  {
+    auto images = std::vector<paint::PaintImage>{};
+    for (const auto& document : documents)
+    {
+      images.push_back(document.layers()[i].image());
+    }
+    const auto& layer = documents.front().layers()[i];
+    layers.emplace_back(
+      layer.name(), std::move(images), layer.visible(), layer.opacity());
+  }
+  return paint::PaintDocument{std::move(layers), paint::AnimationSettings{}};
+}
+
+Result<paint::PaintDocument> readFrames(
+  ZipReader& zip,
+  const std::vector<const tinyxml2::XMLElement*>& frames,
+  const int width,
+  const int height)
+{
+  auto documents = std::vector<paint::PaintDocument>{};
+  auto result = Result<void>{kdl::void_success};
+  for (const auto* frame : frames)
+  {
+    result =
+      std::move(result) | kdl::and_then([&]() {
+        auto layerReader = LayerReader{zip, width, height};
+        return layerReader.readStack(*frame, true)
+               | kdl::and_then([&]() { return layerReader.finish(); });
+      })
+      | kdl::transform([&](auto document) { documents.push_back(std::move(document)); });
+  }
+  return std::move(result) | kdl::and_then([&]() { return combineFrames(documents); });
+}
+
+struct TextureFolderPath
+{
+  // Up to the texture folder, with the suffix, or empty if the texture isn't in one
+  std::filesystem::path folder;
+  std::filesystem::path file;
+};
+
+/** Puts the texture into a folder beside the texture folder. */
+TextureFolderPath replaceTextureFolder(
+  const std::filesystem::path& texturePath,
+  const std::filesystem::path& textureFolder,
+  const std::string& suffix)
+{
+  const auto folderName = kdl::path_to_lower(textureFolder.filename());
+  const auto components =
+    std::vector<std::filesystem::path>{texturePath.begin(), texturePath.end()};
+
+  auto folderIndex = components.size();
+  for (size_t i = 0; i + 1 < components.size(); ++i)
+  {
+    if (!folderName.empty() && kdl::path_to_lower(components[i]) == folderName)
+    {
+      folderIndex = i;
+    }
+  }
+
+  auto result = TextureFolderPath{};
+  for (size_t i = 0; i < components.size(); ++i)
+  {
+    result.file /= components[i];
+    if (i == folderIndex)
+    {
+      result.file += suffix;
+      result.folder = result.file;
+    }
+  }
+  return result;
+}
+
 } // namespace
 
 Result<std::string> encodeOpenRaster(const paint::PaintDocument& document)
@@ -356,16 +498,19 @@ Result<std::string> encodeOpenRaster(const paint::PaintDocument& document)
                   return zip.add("stack.xml", makeStackXml(document));
                 });
 
-  for (size_t i = 0; i < document.layers().size(); ++i)
+  for (size_t frame = 0; frame < document.frameCount(); ++frame)
   {
-    result =
-      std::move(result) | kdl::and_then([&]() {
-        return encodePng(
-          document.width(),
-          document.height(),
-          document.layers()[i].image().pixels(document.bounds()));
-      })
-      | kdl::and_then([&](const auto& png) { return zip.add(layerFileName(i), png); });
+    for (size_t i = 0; i < document.layers().size(); ++i)
+    {
+      result = std::move(result) | kdl::and_then([&]() {
+                 return encodePng(
+                   document.width(),
+                   document.height(),
+                   document.layers()[i].image(frame).pixels(document.bounds()));
+               })
+               | kdl::and_then(
+                 [&](const auto& png) { return zip.add(layerFileName(i, frame), png); });
+    }
   }
 
   const auto mergedPixels = document.flatten(document.bounds());
@@ -402,6 +547,11 @@ Result<paint::PaintDocument> decodeOpenRaster(const std::string_view contents)
                return Error{fmt::format("Invalid image size: {} x {}", width, height)};
              }
 
+             if (const auto frames = findFrames(*stack); !frames.empty())
+             {
+               return readFrames(zip, frames, width, height);
+             }
+
              auto layerReader = LayerReader{zip, width, height};
              return layerReader.readStack(*stack, true)
                     | kdl::and_then([&]() { return layerReader.finish(); });
@@ -411,29 +561,18 @@ Result<paint::PaintDocument> decodeOpenRaster(const std::string_view contents)
 std::filesystem::path layerSourcePath(
   const std::filesystem::path& texturePath, const std::filesystem::path& textureFolder)
 {
-  const auto folderName = kdl::path_to_lower(textureFolder.filename());
-  const auto components =
-    std::vector<std::filesystem::path>{texturePath.begin(), texturePath.end()};
+  return replaceTextureFolder(texturePath, textureFolder, "_src")
+    .file.replace_extension(".ora");
+}
 
-  auto folderIndex = components.size();
-  for (size_t i = 0; i + 1 < components.size(); ++i)
-  {
-    if (!folderName.empty() && kdl::path_to_lower(components[i]) == folderName)
-    {
-      folderIndex = i;
-    }
-  }
-
-  auto result = std::filesystem::path{};
-  for (size_t i = 0; i < components.size(); ++i)
-  {
-    result /= components[i];
-    if (i == folderIndex)
-    {
-      result += "_src";
-    }
-  }
-  return result.replace_extension(".ora");
+std::optional<AnimationPaths> animationPaths(
+  const std::filesystem::path& texturePath, const std::filesystem::path& textureFolder)
+{
+  auto result = replaceTextureFolder(texturePath, textureFolder, "_anim");
+  return !result.folder.empty()
+           ? std::optional{AnimationPaths{
+               std::move(result.folder), result.file.replace_extension(".png")}}
+           : std::nullopt;
 }
 
 } // namespace tb::ui
