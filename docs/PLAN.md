@@ -30,7 +30,7 @@ The editor opens as a resizable pane between the map view and the inspector. Rig
 | Action | Result | Default safeguard |
 | --- | --- | --- |
 | **Modify** | Same name, so every face using it changes | Backs up the file first; textures inside game packages are read-only and offer Fork instead |
-| **Fork** | Copy under a new name | Asks whether to reassign the selected faces, all faces in the map, or none |
+| **Fork** | Copy under a new name | The selected faces get the copy at once; a menu offers all faces or none. The name is asked for when it is saved |
 | **New** | Blank or from an imported image | Suggests sizes such as 64×64 or 128×128, but accepts any |
 
 **First release**
@@ -231,7 +231,7 @@ The files come first, without any user interface, because a mistake here could d
   - The layers are used only if they look exactly like the texture. Otherwise the texture wins, a warning appears in the console, and saving asks before it replaces the layers.
   - Groups are resolved into their layers. Files with blend modes or translucent groups open without layers, because saving would lose those.
   - Files from Krita and GIMP themselves are still untested.
-- [x] **Fork.** Copy the texture under a new name as a PNG, or as a TGA if the game only loads that, and offer to reassign the selected faces, all faces or none. This also covers JPEG, WAD and package textures. The copy goes to the last enabled mod, or to the game’s own folder. Within its textures, new textures go beside the current one until the user chooses a folder in the form. The app remembers that folder for each game.
+- [x] **Fork.** Copy the texture and give the copy to the selected faces, all faces or none. It is a draft until it is saved, as a PNG, or as a TGA if the game only loads that. This also covers JPEG, WAD and package textures. The copy goes to the last enabled mod, or to the game’s own folder. Within its textures, new textures go beside the current one until the user chooses another folder while saving. The app remembers that folder for each game.
   - Unsaved strokes move to the copy with their undo history, and the original returns to its file.
   - The shipped profiles for Quake, Hexen 2 and Half-Life load no image files at all, so Fork refuses there and says why. Forks from a WAD work in profiles that list `.png` or `.tga` as well. The other games need the WAD writer or one for their own format.
   - A fork of a Quake 3 shader material copies only the image that the editor shows, not the shader.
@@ -241,10 +241,10 @@ The files come first, without any user interface, because a mistake here could d
 ### Milestone 5: import and layers
 
 - [x] **Layer panel.** Add, remove, hide, rename, reorder and merge layers, and set their opacity.
-- [x] **Import.** Open, drop or paste an image, and choose its size, crop, scaling, colours and dithering in the form that New and Fork use. The canvas shows a live preview.
+- [x] **Import.** Open, drop or paste an image, and choose its size, crop, scaling, colours and dithering in the form that New uses. The canvas shows a live preview.
   - The colours are all colours, those of the open texture, or a number of the image's own colours. Game palettes and the fullbright rules come with WAD support.
   - With fewer colours, translucent pixels become opaque or transparent.
-  - An image always becomes a new texture. Pasting into a layer is not possible yet.
+  - An image always becomes a new texture. Only pixels that were copied from a selection are pasted into a layer.
 - [x] **More tools.** Line, rectangle, select and move, and pixel-perfect strokes.
 - [x] **Symmetry, wrap-around drawing and tiled preview.** Three buttons next to the palette switch them, or the keys T, X and Y.
   - One button repeats the texture in all directions and turns on wrap-around drawing. Strokes on the copies change the texture itself, and fills cross its edges.
@@ -273,15 +273,17 @@ Still open, to be solved with saving in milestone 4 at the latest:
 
 *View > Toggle Texture Editor* (Ctrl+6, or Cmd+6 on macOS) shows the pane, which is hidden at first.
 
-- **Tabs:** selecting faces or brushes opens the textures of all their faces, at most twelve, and shows the last one. A click in the browser opens that texture. These tabs are temporary: the next selection replaces them, unless the texture was painted on or the tab was kept with a double click. Each tab keeps its undo history, its layer and its view. Closing a tab keeps unsaved strokes until the map is closed.
+- **Tabs:** selecting faces or brushes opens the textures of all their faces, at most twelve, and shows the last one. A click in the browser opens that texture. These tabs are temporary: the next selection replaces them, unless the texture was painted on or the tab was kept with a double click. Each tab keeps its undo history, its layer and its view. Closing a tab keeps unsaved strokes until the map is closed, except for drafts.
 - **Lock:** the button at the right end of the tabs. While it's on, selections open their tabs in the background and the current one stays. Textures that were just created, imported or forked are always shown. The app remembers the lock.
 - **New tab:** the + button offers to create or import a texture.
-- **Fork one face:** if exactly one face with the shown texture is selected, a fork can cover only the part that this face shows, repeated and shifted as on the wall. The face gets the copy with a new offset, so it looks the same as before. Unsaved strokes are copied and also stay in the original. A rotated or slanted face gets the box around it. A solid outline shows which pixels can be seen on the wall: during the fork, with the repeated copies behind it if needed, and afterwards in the copy. It also appears for any other single face that shows a part of its texture without crossing the edges. Several faces that show exactly the same part could share a copy later.
+- **Drafts:** textures that were created, imported or forked have no file in the game until they are saved. They are in a temporary folder that only this window uses, under the name that they will probably get: `wall_fork`, `new`, or the name of the image. Cmd+S or Ctrl+S in the canvas asks for the name and the folder. Closing the tab removes a draft without a question, and its faces get back the texture and the offset that they had. Saving the map asks about the drafts that it uses, and so does closing the window. An undo in the map can still bring back the name of a draft that is gone.
+- **Rename, delete, reveal:** in the context menu of the material browser, for textures with a file of their own. The import settings, layers and animation move with the texture. All faces of the open map follow, also hidden and locked ones, but no other maps. Deleting says how many faces have the texture, and moves the files to the trash. Undoing older changes in the map can bring the old name back to its faces.
+- **Fork one face:** if exactly one face with the shown texture is selected, *Fork* copies only the part that this face shows, repeated and shifted as on the wall. The menu of the button also offers the whole texture. The face gets the copy with a new offset, so it looks the same as before. Unsaved strokes are copied and also stay in the original. A rotated or slanted face gets the box around it. A solid outline shows which pixels can be seen on the wall, if a single face shows a part of its texture without crossing the edges. Several faces that show exactly the same part could share a copy later.
 
 - **Tools:** B pencil, E eraser, N line, R rectangle, G fill, S select and move, I eyedropper. Pressing R again switches between an outline and a filled rectangle. Shift makes lines straight, and rectangles and selections square. The eyedropper returns to the previous tool after picking, and holding Alt picks a colour with any tool. Fill covers the connected area of exactly the same colour.
-- **Brush:** the row above the tools has the size, 1 to 64 pixels, and the opacity. The [ and ] keys change the size. The pencil and the line share a brush, and the eraser has its own. The canvas shows the brush at the pointer. A stroke covers each pixel once, so crossing itself doesn’t make it stronger.
+- **Brush:** the row above the tools has the size, 1 to 64 pixels, and the opacity. The [ and ] keys change the size. The pencil and the line share a brush, and the eraser has its own. Rectangles have only the opacity. The canvas shows the brush at the pointer. A stroke covers each pixel once, so crossing itself doesn’t make it stronger.
 - **Pixel-perfect strokes:** the pencil and the eraser leave out doubled corner pixels. The P key or the button beside the tiles switches this off, and it only applies to brushes of one pixel. It's on at first, and the app remembers it.
-- **Selection:** a rectangle that belongs to the select tool, so choosing another tool removes it. Dragging moves the pixels of the active layer, the handles stretch them, and the round handle rotates them. Shift keeps the proportions or rotates in steps of 15°. Buttons above the tools turn by 90° and flip. All changes start from the original pixels, so stretching back and forth loses nothing while the selection stays. The arrow keys move them by one pixel, or by eight with Shift, and Delete erases them. Pixels that were covered come back when the selection is moved on, until something else is changed. Cmd+A selects the whole texture. Copying a selection is not possible yet.
+- **Selection:** rectangles of the select tool. Holding Shift before dragging adds to the selection, and pressing it later makes a square. The selection stays when another tool is chosen, and all tools only draw inside of it. Selecting again or Escape removes it. Dragging moves the pixels of the active layer, the handles stretch them, and the round handle rotates them. Shift keeps the proportions or rotates in steps of 15°. Buttons above the tools turn by 90° and flip. All changes start from the original pixels, so stretching back and forth loses nothing while the selection stays. The arrow keys move them by one pixel, or by eight with Shift, and Delete erases them. Pixels that were covered come back when the selection is moved on, until something else is changed. Cmd+A selects the whole texture. Cmd+C, Cmd+X and Cmd+V copy, cut and paste its pixels, also between textures.
 - **Eraser:** makes pixels transparent, which show up as holes in the map right away. Formats without transparency need a rule for this once saving is added.
 - **Palette:** up to 256 colours of the texture, and new colours at the end once they were used. More colours are merged. Saved palettes and the colour limit are still to come.
 - **Layers:** the *Layers* button or L shows the panel. Strokes go to the selected layer, and a hidden layer refuses them. Drag a row to reorder it, double-click it to rename it. With the list focused: arrows select, Alt with arrows moves, Space hides, Return renames, Delete removes. Dragging the opacity slider is one undo step. *Merge down* needs both layers to be visible.
@@ -290,7 +292,7 @@ Still open, to be solved with saving in milestone 4 at the latest:
 - **Tiles:** the view can be moved without an end. Turning the tiles off returns to the texture itself. The app remembers whether they were on, but not the mirroring, because that is easy to forget about.
 - **Zoom:** mouse wheel, pinch, or plus and minus. 0 fits the texture. The pixel grid appears from 800%.
 - **Pan:** scroll on a trackpad, drag with the middle button, or drag with Space held.
-- **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy and duplicate still act on the map.
+- **Keys:** while the canvas has the focus, keys without a modifier don’t reach the map. Cut, copy and paste act on the pixels, and duplicate still acts on the map. Redo is also Cmd+Y or Ctrl+Y.
 
 ### Notes on the vendored code
 
